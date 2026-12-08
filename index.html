@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1a17">
+<title>ローバーミニ MEMS診断（ラボ版）</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="style.css?v=20261208lab">
+</head>
+<body>
+
+<!-- 夜間モード: Android版は画面の明るさを下げる。ウェブでは明るさを変えられないので黒い膜をかぶせる -->
+<div id="nightOverlay" hidden></div>
+
+<!-- 文言は app.js の I18N から入る（data-i18n のキー）。Android版 strings.xml / values-en と同じ -->
+<header class="bar" id="bar">
+  <div class="title" id="barTitle"></div>
+  <div class="bar-actions">
+    <button class="lang" id="btnLang">EN</button>
+    <button class="icon" id="btnNight">🌙</button>
+    <button class="icon" id="btnMenu" hidden>⋮</button>
+  </div>
+  <div class="menu" id="menu" hidden>
+    <button data-mode="simple" data-i18n="modeSimple"></button>
+    <button data-mode="detail" data-i18n="modeDetail"></button>
+    <button data-mode="charts" data-i18n="modeCharts"></button>
+    <button data-mode="analog" data-i18n="modeAnalog"></button>
+    <hr>
+    <button data-go="actuator" data-i18n="actuatorTitle"></button>
+    <button data-go="learning">ECUの学習状態</button>
+    <button data-go="logs" data-i18n="logList"></button>
+  </div>
+</header>
+
+<main>
+  <!-- 接続画面 -->
+  <section class="view connect" id="viewConnect">
+    <p class="lead" data-i18n="lead"></p>
+    <p class="msg" id="connectMsg" hidden></p>
+    <div class="buttons">
+      <button class="primary" id="btnReconnect" data-i18n="reconnect" hidden></button>
+      <button class="primary" id="btnConnect"></button>
+      <button class="secondary" id="btnDemo" data-i18n="startDemo"></button>
+      <button class="secondary" id="btnOpenLogs" data-i18n="openLogs"></button>
+    </div>
+    <p class="note" id="supportNote"></p>
+    <p class="note" data-i18n="demoNote"></p>
+    <p class="note version" id="versionNote"></p>
+  </section>
+
+  <!-- 接続後の画面（シンプル／詳細／グラフ） -->
+  <section class="view live" id="viewLive" hidden>
+    <div class="banner" id="banner" hidden></div>
+    <button class="primary wide" id="btnClearFaults" data-i18n="clearFaults"></button>
+    <p class="status-line" id="recordingLine" hidden></p>
+    <p class="status-line" id="liveMsg" hidden></p>
+    <p class="waiting" id="waiting" data-i18n="waiting"></p>
+    <div class="panel" id="panelSimple" hidden><div class="cards" id="cards"></div><div class="simple-lamps" id="simpleLamps"></div></div>
+    <div class="panel" id="panelDetail" hidden>
+      <table class="rows" id="detailRows"></table>
+      <h2><span data-i18n="faultSection"></span> <button class="info" id="btnFaultHelp">？</button></h2>
+      <table class="rows" id="faultRows"></table>
+    </div>
+    <div class="panel" id="panelCharts" hidden>
+      <p class="waiting" id="chartsWaiting" data-i18n="chartsNotEnough"></p>
+      <div id="liveCharts"></div>
+    </div>
+    <button class="primary wide" id="btnStop"></button>
+  </section>
+
+  <!-- アナログ（全画面） -->
+  <section class="view analog" id="viewAnalog" hidden>
+    <!-- メーター1つ分: 文字盤・スパイ針・針・ハブを重ね、夜は電球色の光をかぶせる（Android版 AnalogGauge.kt と同じ重ね順） -->
+    <div class="dials" id="dials">
+      <div class="gauge" id="gauge0"><div class="dial"><img class="face" alt=""><img class="shadow spy" src="img/needle_shadow.webp" alt=""><img class="needle spy" src="img/needle_spy.webp" alt=""><img class="shadow main" src="img/needle_shadow.webp" alt=""><img class="needle main" alt=""><img class="hub" src="img/hub.webp" alt=""><i class="tint"></i><i class="glow"></i></div><div class="digital"><span></span></div><button class="pick" data-slot="0">⋮</button></div>
+      <div class="gauge" id="gauge1"><div class="dial"><img class="face" alt=""><img class="shadow spy" src="img/needle_shadow.webp" alt=""><img class="needle spy" src="img/needle_spy.webp" alt=""><img class="shadow main" src="img/needle_shadow.webp" alt=""><img class="needle main" alt=""><img class="hub" src="img/hub.webp" alt=""><i class="tint"></i><i class="glow"></i></div><div class="digital"><span></span></div><button class="pick" data-slot="1">⋮</button></div>
+    </div>
+    <p class="analog-waiting" id="analogWaiting" data-i18n="waiting"></p>
+    <!-- 丸いアイコンボタン。触っていない時は薄くなる（Android版と同じ） -->
+    <div class="ctrl-row top-left">
+      <button class="round ctrl" id="btnAnalogBack"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+    </div>
+    <div class="ctrl-row bottom-left">
+      <button class="round ctrl" id="btnRev" hidden><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4.62 13.60L4.41 13.60L1.93 17.94L1.93 18.15L3.27 18.87L5.96 14.43ZM1.93 8.85L1.00 10.50L10.40 15.87L11.02 14.74L10.92 14.43ZM4.51 7.20L4.10 7.92L4.31 8.75L6.58 10.92L9.57 12.57L13.70 14.01L13.39 14.43L17.22 16.60L19.08 14.01L19.49 12.57L19.90 11.85L20.31 11.74L21.24 11.95L22.90 9.26L23.00 5.13L14.94 5.13L13.60 7.40L13.70 7.82L14.43 8.44L14.22 8.54L13.39 8.13L12.67 8.23L13.08 9.06L12.77 9.37L12.36 9.16L12.15 8.33L11.64 8.44L12.05 9.16L11.85 9.47L11.33 9.26L11.02 8.44L10.40 8.54L10.81 9.06L10.61 9.37L10.19 9.37L9.88 8.44L7.82 8.13L5.44 7.20Z"/></svg></button>
+      <div class="style-wrap">
+        <button class="round ctrl" id="btnStyle"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg></button>
+        <div class="style-menu" id="styleMenu" hidden></div>
+      </div>
+    </div>
+    <div class="analog-top">
+      <div class="clock" id="clock">--:--</div>
+      <button class="round" id="btnNightAnalog">🌙</button>
+    </div>
+    <div class="lamps" id="lamps"></div>
+    <button class="reconnect" id="btnAnalogReconnect" hidden>⟳</button>
+  </section>
+
+  <!-- 部品テスト -->
+  <section class="view actuator" id="viewActuator" hidden>
+    <div class="act-card">
+      <p data-i18n="actuatorDesc"></p>
+      <div class="act-status" id="actStatus"></div>
+    </div>
+    <div class="act-result" id="actResult" hidden></div>
+    <div id="actRows"></div>
+    <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+
+  <!-- ラボ版: ECUの学習状態（Android版ラボ LearningScreen.kt と同じ内容） -->
+  <section class="view learning" id="viewLearning" hidden>
+    <div id="learnBody"></div>
+    <!-- 初期化の欄は毎回作り直さない（データ更新のたびにボタンが入れ替わると、押した瞬間に消えて押せないことがあるため） -->
+    <div class="learn-card reset">
+      <h2>③ 学習値の初期化（フルリセット）</h2>
+      <p class="learn-note">ECUが覚えた値を全部消して、工場出荷に近い状態に戻します。バッテリーを外して学習を消すのと同じ目的の機能です。不調の原因を直す機能ではありません。</p>
+      <p class="learn-warn" id="learnEngineNote" hidden>エンジンを止めて、キーをONにした状態でだけ使えます。</p>
+      <button class="danger" id="btnLearnReset" disabled>学習値を初期化する…</button>
+      <p class="learn-note" id="learnDemoNote" hidden>デモでは命令を送らず、画面の流れだけ確認できます。</p>
+      <p class="learn-msg" id="learnMsg" hidden></p>
+    </div>
+    <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+
+  <!-- ログ一覧 -->
+  <section class="view logs" id="viewLogs" hidden>
+    <p class="note" data-i18n="logsNote"></p>
+    <p class="waiting" id="logsEmpty" data-i18n="logsEmpty" hidden></p>
+    <div id="logList"></div>
+    <div class="row-buttons">
+      <button class="primary" id="btnRefreshLogs" data-i18n="refresh"></button>
+      <button class="primary" data-back data-i18n="back"></button>
+    </div>
+  </section>
+
+  <!-- ログのグラフ -->
+  <section class="view logchart" id="viewLogChart" hidden>
+    <p class="waiting" id="logChartMsg"></p>
+    <div id="logCharts"></div>
+    <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+</main>
+
+<details class="diag" id="diag">
+  <summary data-i18n="diagTitle"></summary>
+  <p class="note" id="rateNote"></p>
+  <label><input type="checkbox" id="optRaw"> <span data-i18n="diagRaw"></span></label>
+  <div class="diag-buttons">
+    <button class="secondary" id="btnCopyLog" data-i18n="copyLog"></button>
+    <button class="secondary" id="btnClearLog" data-i18n="clearLog"></button>
+  </div>
+  <pre id="log"></pre>
+  <p class="note"><a href="test.html" data-i18n="testPage"></a></p>
+</details>
+
+<dialog id="infoDialog">
+  <h3 id="infoTitle"></h3>
+  <p id="infoDesc"></p>
+  <p class="range" id="infoRange"></p>
+  <form method="dialog"><button class="primary wide" data-i18n="close"></button></form>
+</dialog>
+
+<dialog id="pickDialog">
+  <h3 data-i18n="selectGauge"></h3>
+  <div id="pickOptions"></div>
+  <form method="dialog"><button class="secondary wide" data-i18n="cancel"></button></form>
+</dialog>
+
+<dialog id="resetDialog">
+  <h3 class="learn-bad">最終確認：学習値を初期化します</h3>
+  <p><b>実行する前に、次のリスクを必ず読んでください。</b></p>
+  <ul class="learn-risks">
+    <li>元に戻せません。ECUが今まで覚えた燃料やアイドリングの調整量は、全部消えます。</li>
+    <li>不調は直りません。空気漏れ・センサーや部品の故障が原因なら、初期化しても同じ症状に戻ります。</li>
+    <li>原因の手がかりが消えます。今の補正量は故障探しのヒントです。消すと、どこがずれていたか分からなくなります。</li>
+    <li>しばらく調子が落ちることがあります。覚え直すまで、アイドリングが不安定になる・エンストしやすい・燃費が落ちる、などが起きる場合があります。</li>
+    <li>お店で調整した状態も消える可能性があります。専門店でアイドルなどを調整してもらった車は、その調整がやり直しになるかもしれません。</li>
+    <li>この機能は試験中です。ミニ（MEMS 1.6）での効果は、まだ実車で確かめていません。</li>
+  </ul>
+  <p class="learn-note" id="resetCurrent"></p>
+  <p><b>分からないことがあれば、実行せずにミニ専門店に相談してください。</b></p>
+  <label class="learn-check"><input type="checkbox" id="resetAgree"> 上のリスクを理解し、自分の責任で実行します</label>
+  <div class="row-buttons">
+    <button class="secondary" id="resetCancel">やめる</button>
+    <button class="danger" id="resetConfirm" disabled>初期化する</button>
+  </div>
+</dialog>
+
+<script src="app.js?v=20261208lab"></script>
+</body>
+</html>
