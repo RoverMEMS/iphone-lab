@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c1a17">
 <title>ローバーミニ MEMS診断（ラボ版）</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261208lab">
+<link rel="stylesheet" href="style.css?v=20261208lab2">
 </head>
 <body>
 
@@ -47,6 +47,23 @@
     <p class="note" id="supportNote"></p>
     <p class="note" data-i18n="demoNote"></p>
     <p class="note version" id="versionNote"></p>
+    <!-- ラボ版だけの設定（Android版ラボ LabSettingsSlot.kt と同じ項目） -->
+    <div class="lab-card" id="labSettings">
+      <h2>ラボ版の設定</h2>
+      <label class="lab-switch"><input type="checkbox" id="optDev"> 開発者モード（故障バイト表示・変化の通知）</label>
+      <p class="lab-head">起動時の画面</p>
+      <label><input type="radio" name="startScreen" value="simple"> シンプル</label>
+      <label><input type="radio" name="startScreen" value="analog"> アナログ</label>
+      <label><input type="radio" name="startScreen" value="last"> 前回と同じ（初回はシンプル）</label>
+      <p class="lab-head">タコメーターの動き</p>
+      <label><input type="radio" name="movement" value="smooth"> なめらか（今の動き）</label>
+      <label><input type="radio" name="movement" value="chronoOnly"> クロノメトリック（0.5秒ごとに飛ぶ）</label>
+      <label><input type="radio" name="movement" value="chrono"> クロノメトリック＋スパイ針</label>
+      <p class="lab-head">模擬データの走り方（デモ・検証用）</p>
+      <label><input type="radio" name="drive" value="normal"> 発進・巡航の繰り返し（今の模擬）</label>
+      <label><input type="radio" name="drive" value="circuit"> サーキット走行（直線・減速・コーナー・変速）</label>
+      <p class="note">※ 模擬走行は、接続画面の「デモ」で動かした時だけ効きます。空ぶかしはアナログ画面のボタンから。</p>
+    </div>
   </section>
 
   <!-- 接続後の画面（シンプル／詳細／グラフ） -->
@@ -80,6 +97,8 @@
     <!-- 丸いアイコンボタン。触っていない時は薄くなる（Android版と同じ） -->
     <div class="ctrl-row top-left">
       <button class="round ctrl" id="btnAnalogBack"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+      <!-- ラボ版: 車のマーク=HUD(フロントガラス用)。アナログ画面を左右反転する。ONの間は縁を明るくする -->
+      <button class="round ctrl labeled" id="btnMirror"><svg viewBox="0 0 24 24"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z"/></svg><small>HUD</small></button>
     </div>
     <div class="ctrl-row bottom-left">
       <button class="round ctrl" id="btnRev" hidden><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4.62 13.60L4.41 13.60L1.93 17.94L1.93 18.15L3.27 18.87L5.96 14.43ZM1.93 8.85L1.00 10.50L10.40 15.87L11.02 14.74L10.92 14.43ZM4.51 7.20L4.10 7.92L4.31 8.75L6.58 10.92L9.57 12.57L13.70 14.01L13.39 14.43L17.22 16.60L19.08 14.01L19.49 12.57L19.90 11.85L20.31 11.74L21.24 11.95L22.90 9.26L23.00 5.13L14.94 5.13L13.60 7.40L13.70 7.82L14.43 8.44L14.22 8.54L13.39 8.13L12.67 8.23L13.08 9.06L12.77 9.37L12.36 9.16L12.15 8.33L11.64 8.44L12.05 9.16L11.85 9.47L11.33 9.26L11.02 8.44L10.40 8.54L10.81 9.06L10.61 9.37L10.19 9.37L9.88 8.44L7.82 8.13L5.44 7.20Z"/></svg></button>
@@ -96,6 +115,32 @@
     <button class="reconnect" id="btnAnalogReconnect" hidden>⟳</button>
   </section>
 
+  <!-- ラボ版: デジタル画面(HUD)。アナログ画面の上下スワイプで入る（Android版ラボ HudScreen.kt と同じ配置） -->
+  <section class="view hud" id="viewHud" hidden>
+    <canvas id="hudCanvas"></canvas>
+    <div class="ctrl-row top-left hud-ctrl" id="hudCtrl">
+      <button class="round" id="btnHudBack"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
+      <button class="round labeled" id="btnHudMirror"><svg viewBox="0 0 24 24"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z"/></svg><small>HUD</small></button>
+    </div>
+    <div class="analog-top hud-top"><div class="clock" id="hudClock">--:--</div></div>
+    <button class="reconnect" id="btnHudReconnect" hidden>⟳</button>
+  </section>
+
+  <!-- ラボ版: 開発者モード（Android版ラボ DeveloperScreen.kt と同じ内容） -->
+  <section class="view developer" id="viewDeveloper" hidden>
+    <p class="note" id="devConn"></p>
+    <div class="row-buttons">
+      <button class="primary" id="btnDevBaseline">基準を記録</button>
+      <button class="secondary" id="btnDevClear">履歴クリア</button>
+      <button class="secondary" id="btnDevOff">モードをオフ</button>
+    </div>
+    <div class="dev-card" id="devBytes"></div>
+    <div class="dev-card" id="devDiff"></div>
+    <h2 class="dev-h">変化の履歴（新しい順・最大20件）</h2>
+    <div id="devEvents"></div>
+    <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+
   <!-- 部品テスト -->
   <section class="view actuator" id="viewActuator" hidden>
     <div class="act-card">
@@ -104,6 +149,8 @@
     </div>
     <div class="act-result" id="actResult" hidden></div>
     <div id="actRows"></div>
+    <!-- ラボ版: 開発者モードの時だけ、部品テストの前後の故障バイトを並べる -->
+    <div class="dev-card" id="devTests" hidden></div>
     <button class="primary wide" data-back data-i18n="back"></button>
   </section>
 
@@ -140,6 +187,10 @@
     <button class="primary wide" data-back data-i18n="back"></button>
   </section>
 </main>
+
+<!-- ラボ版: 開発者モードの変化のバナー（タップで開発者画面へ）と、小さな「DEV」ボタン -->
+<div class="dev-banner" id="devBanner" hidden></div>
+<button class="dev-btn" id="devBtn" hidden>DEV</button>
 
 <details class="diag" id="diag">
   <summary data-i18n="diagTitle"></summary>
@@ -186,6 +237,6 @@
   </div>
 </dialog>
 
-<script src="app.js?v=20261208lab"></script>
+<script src="app.js?v=20261208lab2"></script>
 </body>
 </html>

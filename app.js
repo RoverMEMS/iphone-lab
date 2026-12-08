@@ -56,7 +56,7 @@ const LOG_HEADER = '#time,engineSpeed,waterTemp,intakeAirTemp,throttleVoltage,'
   + 'lambdaFrequency,lambdaDutyCycle,lambdaStatus,longTermFuelTrim,shortTermFuelTrim,'
   + 'purgeDutyCycle,dtc2,dtc3,dtc4,idleHot,idleSpeedOffset,dtc0,dtc1,'
   // ラボ版の追加列（Android版ラボと同じ名前）
-  + 'stepperLimit,iacPositionFb';
+  + 'crankshaftPos,ignitionAdvanceOffset,gpsSpeed,stepperLimit,iacPositionFb';
 const MAX_LOG_FILES = 50;
 const LOG_AUTO_STOP_AFTER_MS = 30000;
 const LOG_FLUSH_INTERVAL_MS = 3000;
@@ -150,6 +150,16 @@ const I18N = {
     needleSmooth: 'なめらか',
     needleChrono: 'クロノメトリック',
     demoRev: '空ぶかし(デモ)',
+    // ラボ版: デジタル画面(HUD)・ログ解析（Android版ラボ strings.xml と同じ文言）
+    hudFaultMulti: 'センサーエラー{0}件',
+    hudNoErrors: 'センサーエラーなし',
+    hudGpsOff: '位置情報の許可なし',
+    hudGpsSearching: 'GPS受信待ち',
+    hudWater: '水温',
+    speedometer: 'スピードメーター',
+    analyze: '解析する',
+    analyzeTooBig: 'ログが長すぎてそのまま渡せません。開いた解析ページの「CSVログを読み込む」から、このログを選んでください。',
+    analyzeNoSupport: 'このブラウザではログを圧縮して渡せません。開いた解析ページの「CSVログを読み込む」から、このログを選んでください。',
   },
   en: {
     appTitle: 'Rover Mini MEMS Diagnostics (Lab)',
@@ -231,6 +241,15 @@ const I18N = {
     needleSmooth: 'Smooth',
     needleChrono: 'Chronometric',
     demoRev: 'Rev (demo)',
+    hudFaultMulti: '{0} sensor errors',
+    hudNoErrors: 'No sensor errors',
+    hudGpsOff: 'GPS permission off',
+    hudGpsSearching: 'GPS searching',
+    hudWater: 'WATER',
+    speedometer: 'Speedometer',
+    analyze: 'Analyze',
+    analyzeTooBig: 'This log is too long to pass directly. Please pick it with "Load a CSV log" on the analysis page.',
+    analyzeNoSupport: 'This browser cannot compress the log to pass it. Please pick it with "Load a CSV log" on the analysis page.',
   },
 };
 let lang = store('lang') === 'en' ? 'en' : 'ja';
@@ -347,8 +366,22 @@ const DIALS = {
       [80, 0.8503], [90, 0.9633], [100, 1.0680]],
     box: { top: 0.629, h: 0.076, w: 0.21 },
   },
+  // ラボ版: スピードメーター。ECUは車速を持たないので、実車はスマホのGPS、デモはデモの車速
+  // （Android版ラボ AnalogGaugeGrid の speedSpec と同じ目盛り・窓・針の長さ）
+  speed: {
+    label: { ja: 'スピードメーター', en: 'Speedometer' },
+    min: 0, max: 200, value: (d) => currentSpeed() ?? 0,
+    text: (d) => { const v = currentSpeed(); return v == null ? '-- km/h' : `${Math.round(v)} km/h`; },
+    scale: [[0, -0.0554], [10, -0.0188], [20, 0.0180], [40, 0.1260], [60, 0.2338], [80, 0.3415],
+      [100, 0.4487], [120, 0.5545], [140, 0.6577], [160, 0.7584], [180, 0.8579], [200, 0.9542]],
+    // 画像の窓より大きい黒い窓を上から重ねて、文字をタコメーター以上の大きさにする（11-21）
+    box: { top: 0.735, h: 0.095, w: 0.36, cover: true },
+    // 目盛りが他のメーターより内側なので針を短くする
+    needleScale: 0.93,
+  },
 };
-const DIAL_ORDER = ['rpm', 'coolant', 'battery', 'map'];
+// ラボ版のスマホの初期配置は 左=スピードメーター、右=タコメーター（Android版ラボ phone_lab2 と同じ）
+const DIAL_ORDER = ['speed', 'rpm', 'coolant', 'battery', 'map'];
 // 文字盤の画像。ブラックは同じ名前に _black を付けたもの（Android版 skinnedFaceRes と同じ）
 function faceSrc(key) { return `img/${key}${faceSkin === 'black' ? '_black' : ''}.webp`; }
 function needleSrc() { return faceSkin === 'black' ? 'img/needle_black.webp' : 'img/needle.webp'; }
@@ -638,6 +671,9 @@ function parseFrames(f80, f7d) {
     idleDeviation: (f80[19] << 8) | f80[20],
     ignition: f80[22] * 0.5 - 24,
     coilMs: ((f80[23] << 8) | f80[24]) * 0.002,
+    // 開発者モード・ログ用（Android版 MemsFrame80 の offset 21 / 25）
+    advanceOffset: f80[21],
+    crankshaftPos: f80[25],
     throttleAngle: null, afr: null, lambdaMv: null, lambdaFreq: null, lambdaDuty: null,
     lambdaStatus: null, closedLoop: null, ltft: null, stft: null, canister: null,
     idleBase: null, idleError: null, dtc2: null, dtc3: null, dtc4: null, idleSpeedOffset: null,
@@ -910,10 +946,61 @@ function revProfile(t, idle) {
   return [0.05, REV_PEAK_RPM - ((t - REV_UP_S - REV_HOLD_S) / REV_DOWN_S) * (REV_PEAK_RPM - idle)];
 }
 
+// ---------- ラボ版: 模擬のサーキット走行（Android版 CircuitDrive.kt と同じ考え方・同じ数値） ----------
+// 直線(全開)→減速(アクセルOFF)→コーナー→立ち上がりを繰り返し、区間の長さはその都度ランダム。
+// 数値は資料の値ではなく、動きが自然に見えるための仮の値。全開で6400rpmを超えたら1段上げ、
+// 減速で4000rpmを切ったら1段下げる（回転数はギア比の割合だけ跳ぶ）。
+const CIRCUIT_SEGS = [
+  { throttle: 1.0, minS: 3.0, maxS: 5.0 },   // 直線
+  { throttle: 0.0, minS: 1.0, maxS: 1.5, brake: true }, // 減速
+  { throttle: 0.45, minS: 2.0, maxS: 3.0 },  // コーナー
+  { throttle: 0.9, minS: 1.5, maxS: 2.5 },   // 立ち上がり
+];
+const GEAR_RATIO = [3.5, 2.1, 1.5, 1.15, 0.95]; // 大きいほど低いギア
+const GEAR_ACC = [1500, 1050, 760, 560, 420];  // 全開時の上昇(rpm/秒)
+class CircuitDrive {
+  constructor() { Object.assign(this, { rpm: 900, throttle: 0, gear: 0, segIdx: 0, segLeft: 0, sinceShift: 1, seg: CIRCUIT_SEGS[0] }); }
+  step(dt) {
+    if (this.segLeft <= 0) {
+      this.seg = CIRCUIT_SEGS[this.segIdx % CIRCUIT_SEGS.length];
+      this.segIdx++;
+      this.segLeft = this.seg.minS + Math.random() * (this.seg.maxS - this.seg.minS);
+    }
+    this.segLeft -= dt;
+    this.sinceShift += dt;
+    this.throttle = this.seg.throttle;
+    this.rpm += this.throttle > 0
+      ? (this.throttle * GEAR_ACC[this.gear] * (1 - this.rpm / 9000) - 160) * dt
+      : -(160 + 700 * (this.rpm / 7000)) * dt; // エンジンブレーキ
+    if (this.sinceShift > 0.4) {
+      if (this.throttle >= 0.5 && this.rpm > 6400 && this.gear < GEAR_RATIO.length - 1) this.shift(this.gear + 1);
+      else if (this.seg.brake && this.rpm < 4000 && this.gear > 0) this.shift(this.gear - 1);
+    }
+    this.rpm = Math.min(6800, Math.max(850, this.rpm));
+  }
+  shift(to) {
+    this.rpm = Math.min(6800, Math.max(850, this.rpm * GEAR_RATIO[to] / GEAR_RATIO[this.gear]));
+    this.gear = to;
+    this.sinceShift = 0;
+  }
+}
+// 模擬データの走り方（ラボ版の設定）。normal=今までの模擬 / circuit=サーキット走行
+let driveProfile = store('drive') === 'circuit' ? 'circuit' : 'normal';
+// iPhone版のデモは暖機の場面がないので、始動して少しアイドルしてから走り出す
+const CIRCUIT_AFTER_S = 8;
+// Android版はデモの1コマ(0.2秒)ごとに0.05秒ずつ進める（実時間の1/4の速さ）ので、見た目の速さを合わせる
+const CIRCUIT_TIME_SCALE = 0.25;
+const DEMO_IDLE_RPM = 850;
+// デモの車速(km/h)。回転数に合わせたおおまかな値（Android版と同じ仮の式）
+let demoSpeedKmh = null;
+
 function startDemo() {
   stopAll();
   const my = ++session;
   demoRevAt = null;
+  demoSpeedKmh = 0;
+  const circuit = new CircuitDrive();
+  let lastTick = performance.now();
   setState('demo');
   acquireWakeLock();
   const start = performance.now();
@@ -944,6 +1031,18 @@ function startDemo() {
       canister: 0, idleBase: 30, idleError: 0, ambient: 200, fuelTemp: 200, dtc0: 0, dtc1: 0, dtc2: 0, dtc3: 0, dtc4: 0, idleHot: 30, idleSpeedOffset: 0,
       stepperLimit: 0, iacFb: null,
     };
+    const tickDt = (now - lastTick) / 1000;
+    lastTick = now;
+    if (driveProfile === 'circuit' && sec >= CIRCUIT_AFTER_S) {
+      circuit.step(Math.min(0.0625, tickDt * CIRCUIT_TIME_SCALE));
+      const load = circuit.throttle;
+      const rpm = Math.max(0, Math.round(circuit.rpm + 25 * Math.sin(sec * 2) + Math.random() * 20 - 10));
+      Object.assign(d, {
+        rpm, map: Math.round(35 + load * 60), tpsV: Math.min(4.5, 0.35 + load * 3.9), throttleAngle: load * 78,
+        idleSwitch: load < 0.1 && rpm < 1200, closedLoop: load < 0.5, ignition: 8 + 14 * (1 - load),
+      });
+    }
+    let revving = false;
     if (sec < 0) {
       // キーON（エンジン停止）とセルを回している間
       const cranking = sinceOn >= DEMO_ENGINE_START_S;
@@ -955,6 +1054,7 @@ function startDemo() {
     } else {
       const revT = demoRevAt == null ? null : (now - demoRevAt) / 1000;
       if (revT != null && revT <= REV_UP_S + REV_HOLD_S + REV_DOWN_S) {
+        revving = true;
         const [load, rpm] = revProfile(revT, 860);
         Object.assign(d, {
           rpm: Math.round(rpm), map: Math.round(30 + load * 60), tpsV: 0.56 + load * 3.4,
@@ -962,9 +1062,53 @@ function startDemo() {
         });
       }
     }
+    // 止まったままの空ぶかし・始動前は0km/h
+    demoSpeedKmh = sec < 0 || revving ? 0 : Math.min(120, Math.max(0, (d.rpm - DEMO_IDLE_RPM) / 40));
     onData(d, false);
   }, 250);
 }
+
+// =====================================================================
+// ラボ版: スマホのGPSで車速を取る（Android版ラボ GpsSpeed.kt と同じ考え方）
+//  - スピードメーターかデジタル画面(HUD)が出ている時だけGPSを使う（デモ中は使わない）
+//  - アプリが裏に回っている間は止める。6秒更新が無ければ速度を消す（古い値を出し続けない）
+// =====================================================================
+const GPS_STALE_MS = 6000;
+let gpsWatch = null;
+let gpsSpeedKmh = null;
+let gpsLastFixAt = 0;
+let gpsDenied = false;
+function currentSpeed() { return state === 'demo' ? demoSpeedKmh : gpsSpeedKmh; }
+function gpsWanted() {
+  return state !== 'demo' && isLive() && screen === 'live' && mode === 'analog'
+    && (hudOn || slots.includes('speed')) && document.visibilityState === 'visible';
+}
+function updateGps() {
+  const want = gpsWanted() && !!navigator.geolocation;
+  if (want && gpsWatch == null) {
+    log('GPS開始');
+    gpsWatch = navigator.geolocation.watchPosition((pos) => {
+      const v = pos.coords.speed;
+      gpsSpeedKmh = v == null || Number.isNaN(v) || v < 0 ? null : v * 3.6;
+      gpsLastFixAt = Date.now();
+      gpsDenied = false;
+      render();
+    }, (err) => {
+      if (err.code === 1) gpsDenied = true; // 許可されなかった
+      log(`GPSエラー: ${err.message} (code ${err.code})`);
+      render();
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  } else if (!want && gpsWatch != null) {
+    navigator.geolocation.clearWatch(gpsWatch);
+    gpsWatch = null;
+    gpsSpeedKmh = null;
+    log('GPS停止');
+  }
+}
+setInterval(() => {
+  if (gpsSpeedKmh != null && Date.now() - gpsLastFixAt > GPS_STALE_MS) { gpsSpeedKmh = null; render(); }
+}, 1000);
+document.addEventListener('visibilitychange', () => updateGps());
 
 // =====================================================================
 // ログ記録（DataLogger.kt と同じCSV。iPhoneでは端末内のIndexedDBに保存）
@@ -1066,6 +1210,9 @@ function logSample(d) {
     d.lambdaFreq ?? '', d.lambdaDuty ?? '', d.lambdaStatus ?? '', d.ltft ?? '', d.stft ?? '',
     d.canister ?? '', hexByte(d.dtc2), hexByte(d.dtc3), hexByte(d.dtc4), d.idleHot ?? '', d.idleSpeedOffset ?? '',
     hexByte(d.dtc0), hexByte(d.dtc1),
+    d.crankshaftPos ?? '', d.advanceOffset ?? '',
+    // GPS車速(km/h)。GPSを使う画面を出していない・電波が無い間は空欄（Android版ラボと同じ）
+    gpsSpeedKmh == null ? '' : gpsSpeedKmh.toFixed(1),
     d.stepperLimit ?? '', d.iacFb ?? '',
   ].join(','));
 }
@@ -1117,20 +1264,39 @@ let screen = 'connect'; // connect | live | actuator | logs | logchart
 let mode = 'simple'; // simple | detail | charts | analog（接続したら前回の画面から。Android版 0.9.4 と同じ）
 const MODES = ['simple', 'detail', 'charts', 'analog'];
 function savedMode() { const m = store('lastMode'); return MODES.includes(m) ? m : 'simple'; }
+// ラボ版: 起動時（接続した時）の画面。simple / analog / last=前回と同じ（Android版ラボ StartScreen と同じ）
+function startMode() {
+  const v = store('startScreen');
+  if (v === 'simple' || v === 'analog') return v;
+  return savedMode();
+}
 // アナログの「スタイル」: 文字盤(cream/black)とタコメーターの針(smooth/chrono)。端末に保存
 let faceSkin = store('faceSkin') === 'black' ? 'black' : 'cream';
-let movement = store('movement') === 'chrono' ? 'chrono' : 'smooth';
+// タコメーターの針: smooth=なめらか / chronoOnly=クロノメトリック / chrono=クロノメトリック＋スパイ針
+// （Android版ラボの SMOOTH / CHRONO / CHRONO_SPY。スタイル一覧の「クロノメトリック」はスパイ針つき）
+let movement = ['chrono', 'chronoOnly'].includes(store('movement')) ? store('movement') : 'smooth';
 let backStack = [];
 let lastData = null;
 let history = [];
-let slots = (store('analogSlots') || 'rpm,coolant').split(',');
-if (slots.length !== 2 || !slots.every((s) => DIALS[s])) slots = ['rpm', 'coolant'];
+// スピードメーターを足したので、前の保存とは別のキーに覚える（Android版ラボ phone_lab2 と同じ考え方）
+let slots = (store('analogSlots2') || 'speed,rpm').split(',');
+if (slots.length !== 2 || !slots.every((s) => DIALS[s]) || slots[0] === slots[1]) slots = ['speed', 'rpm'];
+// スワイプで入れ替える「裏面」。毎回「表示していないものを順に取る」と⋮で選んだ並びに戻らないので覚えておく（11-20）
+let otherSide = (store('analogOther2') || '').split(',');
+if (otherSide.length !== 2 || !otherSide.every((s) => DIALS[s]) || otherSide[0] === otherSide[1] || otherSide.some((k) => slots.includes(k))) {
+  otherSide = DIAL_ORDER.filter((k) => !slots.includes(k)).slice(0, 2);
+}
+// ラボ版: アナログ画面の左右反転（フロントガラスに映す用）。デジタル画面(HUD)の反転とは別に覚える
+let analogMirror = store('analogMirror') === '1';
+let hudOn = false; // デジタル画面(HUD)。アナログ画面の上下スワイプで出入りする（保存しない）
+let hudMirror = store('hudMirror') === '1';
 
 function isLive() { return ['connecting', 'connected', 'reconnecting', 'demo'].includes(state); }
 
 function onData(d, record) {
   lastData = d;
   requestOpeningOnce();
+  devOnData(d);
   history.push(d);
   if (history.length > MAX_HISTORY_SIZE) history.shift();
   if (record) logSample(d);
@@ -1143,7 +1309,9 @@ function setState(next, message) {
   stateMessage = message || null;
   const live = isLive();
   if (live && !wasLive) {
-    mode = savedMode();
+    mode = startMode();
+    hudOn = false;
+    devResetSession();
     resetOpening();
     history = [];
     lastData = null;
@@ -1172,16 +1340,26 @@ function showScreen(name, pushBack = true) {
   screen = name;
   const sections = {
     connect: 'viewConnect', live: 'viewLive', actuator: 'viewActuator', logs: 'viewLogs', logchart: 'viewLogChart',
-    learning: 'viewLearning',
+    learning: 'viewLearning', developer: 'viewDeveloper',
   };
   const analog = name === 'live' && mode === 'analog';
+  const hud = analog && hudOn;
   for (const [key, id] of Object.entries(sections)) $(id).hidden = key !== name || analog;
-  $('viewAnalog').hidden = !analog;
-  document.body.classList.toggle('mode-analog', analog);
-  if (analog) wakeControls();
+  $('viewAnalog').hidden = !analog || hud;
+  $('viewHud').hidden = !hud;
+  document.body.classList.toggle('mode-analog', analog && !hud);
+  document.body.classList.toggle('mode-hud', hud);
+  $('viewAnalog').classList.toggle('mirror', analogMirror);
+  $('btnMirror').classList.toggle('active', analogMirror);
+  $('hudCanvas').classList.toggle('mirror', hudMirror);
+  $('btnHudMirror').classList.toggle('active', hudMirror);
+  if (analog && !hud) wakeControls();
   else $('styleMenu').hidden = true;
+  if (hud) wakeHudControls();
   $('menu').hidden = true;
   if (name === 'logs') refreshLogList();
+  if (name === 'actuator') renderDevTests();
+  updateGps();
   updateBar();
   render();
   window.scrollTo(0, 0);
@@ -1192,6 +1370,7 @@ function goBack() {
   showScreen(prev, false);
 }
 function setMode(next) {
+  if (next !== 'analog') hudOn = false;
   mode = next;
   store('lastMode', next);
   showScreen('live', false);
@@ -1217,13 +1396,14 @@ function updateBar() {
   } else {
     title.textContent = {
       connect: t('appTitle'), actuator: t('actuatorTitle'), logs: t('logsTitle'), logchart: logChart.name,
-      learning: 'ECUの学習状態',
+      learning: 'ECUの学習状態', developer: '開発者モード（公開しない版）',
     }[screen];
   }
   $('btnMenu').hidden = screen !== 'live';
   for (const b of $('menu').querySelectorAll('[data-mode]')) b.classList.toggle('active', b.dataset.mode === mode);
   const reconnecting = state === 'reconnecting' || state === 'error';
   $('btnAnalogReconnect').hidden = !reconnecting;
+  $('btnHudReconnect').hidden = !reconnecting;
   // 空ぶかしはデモの時だけ（実車では何も起きないので）
   $('btnRev').hidden = state !== 'demo';
 }
@@ -1270,8 +1450,10 @@ function setupDials() {
     const el = $(`gauge${slot}`);
     el.querySelector('.face').src = faceSrc(key);
     el.querySelector('.needle.main').src = needleSrc();
-    el.classList.toggle('with-spy', usesChrono(key));
+    el.classList.toggle('with-spy', usesSpy(key));
+    el.style.setProperty('--nl', dial.needleScale || 1);
     const box = el.querySelector('.digital');
+    box.classList.toggle('cover', !!dial.box.cover);
     box.style.top = `${dial.box.top * 100}%`;
     box.style.height = `${dial.box.h * 100}%`;
     box.style.width = `${dial.box.w * 100}%`;
@@ -1306,7 +1488,8 @@ let openingRequested = false;
 let needleFrame = null;
 
 function rot(dial, v) { return dialAngle(dial, v) - 270; }
-function usesChrono(key) { return key === 'rpm' && movement === 'chrono'; }
+function usesChrono(key) { return key === 'rpm' && movement !== 'smooth'; }
+function usesSpy(key) { return key === 'rpm' && movement === 'chrono'; }
 function resetNeedle(slot) {
   needles[slot] = { deg: null, from: 0, to: null, t0: 0, dur: 1, chrono: null, spy: null, lastPush: 0, lastFrame: 0, glideTo: null, glideFrom: 0, glideT0: 0 };
 }
@@ -1422,7 +1605,7 @@ function buildStyleMenu() {
   menu.append(document.createElement('hr'));
   head('styleNeedle');
   item(t('needleSmooth'), movement === 'smooth', () => setMovement('smooth'));
-  item(t('needleChrono'), movement === 'chrono', () => setMovement('chrono'));
+  item(t('needleChrono'), movement !== 'smooth', () => setMovement('chrono'));
 }
 function setFaceSkin(v) { faceSkin = v; store('faceSkin', v); setupDials(); render(); }
 function setMovement(v) { movement = v; store('movement', v); setupDials(); render(); }
@@ -1435,13 +1618,15 @@ function wakeControls() {
   ctrlTimer = setTimeout(() => $('viewAnalog').classList.add('dim'), 4000);
 }
 function saveSlots() {
-  store('analogSlots', slots.join(','));
+  store('analogSlots2', slots.join(','));
+  store('analogOther2', otherSide.join(','));
   setupDials();
+  updateGps();
   render();
 }
-// 背景スワイプ: 今表示されていない2つのメーターに丸ごと入れ替える（A面/B面）
+// 背景スワイプ: 表と裏（覚えておいた2つ）を丸ごと入れ替える（A面/B面）
 function flipDials() {
-  slots = DIAL_ORDER.filter((k) => !slots.includes(k)).slice(0, 2);
+  [slots, otherSide] = [otherSide, slots];
   saveSlots();
 }
 // ⋮ボタン: その枠に表示するメーターを選ぶ（もう一方の枠に出ていれば入れ替え）
@@ -1450,11 +1635,15 @@ function pickDial(slot) {
   box.innerHTML = '';
   for (const key of DIAL_ORDER) {
     const b = document.createElement('button');
-    b.textContent = tx(METRICS[key].label);
+    b.textContent = tx((DIALS[key].label) || METRICS[key].label);
     if (slots[slot] === key) b.className = 'current';
     b.addEventListener('click', () => {
       const other = 1 - slot;
-      if (slots[other] === key) slots[other] = slots[slot];
+      const prev = slots[slot];
+      if (slots[other] === key) slots[other] = prev;
+      // 裏面に入っていたメーターを表に出したら、代わりに外れたメーターを裏面に入れる（重複させない）
+      const i = otherSide.indexOf(key);
+      if (i >= 0) otherSide[i] = prev;
       slots[slot] = key;
       $('pickDialog').close();
       saveSlots();
@@ -1621,8 +1810,13 @@ function render() {
   const d = lastData;
   updateActuatorAvailability(d);
   if (screen === 'learning') { renderLearning(d); return; }
+  if (screen === 'developer') { renderDeveloper(); return; }
   if (screen !== 'live') return;
 
+  if (mode === 'analog' && hudOn) {
+    if (d) drawHud(d);
+    return;
+  }
   if (mode === 'analog') {
     $('analogWaiting').hidden = !!d;
     $('dials').style.visibility = d ? '' : 'hidden';
@@ -1724,6 +1918,8 @@ async function refreshLogList() {
       return b;
     };
     add(t('viewChart'), () => openLogChart(meta));
+    // ラボ版だけ: ログ解析のウェブページを、このログを読み込んだ状態で開く
+    add(t('analyze'), () => openInAnalyzer(meta));
     add(t('share'), () => shareLog(meta));
     const del = add(t('delete'), async () => {
       if (!confirm(t('deleteConfirm', meta.name))) return;
@@ -1824,7 +2020,7 @@ async function openLogChart(meta, pushBack = true) {
 }
 
 // ---------- 時計 ----------
-function tickClock() { $('clock').textContent = formatClock(new Date()); }
+function tickClock() { $('clock').textContent = $('hudClock').textContent = formatClock(new Date()); }
 
 // =====================================================================
 // 画面の部品を組み立てる（言語を切り替えたら作り直す）
@@ -1888,8 +2084,17 @@ function buildDynamicParts() {
       b.textContent = text;
       if (a.unsupported) b.dataset.unsupported = '1';
       b.addEventListener('click', async () => {
+        // ラボ版の開発者モード: 押す前と2秒後の故障バイトを並べて残す（Android版ラボと同じ）
+        const recording = devEnabled;
+        const before = recording && lastData ? dtcBytes(lastData) : null;
         const ok = await queueCommand(cmd, `${a.label.ja} ${text}`);
         showActuatorResult(t(ok ? 'actDone' : 'actFailed', tx(a.label)), ok);
+        if (recording) {
+          setTimeout(() => devAddTest({
+            time: Date.now(), name: `${a.label.ja} ${text}`, success: ok, before,
+            after: lastData ? dtcBytes(lastData) : null,
+          }), 2000);
+        }
       });
       buttons.append(b);
     };
@@ -1957,18 +2162,35 @@ function wireUi() {
   $('viewAnalog').addEventListener('pointerdown', wakeControls, { capture: true });
   $('btnFaultHelp').addEventListener('click', () => showHelp(t('faultSection'), tx(HELP.faults)));
   $('btnAnalogReconnect').addEventListener('click', reconnectNow);
+  $('btnHudReconnect').addEventListener('click', reconnectNow);
   for (const b of document.querySelectorAll('.pick')) b.addEventListener('click', () => pickDial(Number(b.dataset.slot)));
   // 木目の背景を左右にスワイプすると、表示中でない2つのメーターに入れ替え
   // （メーター自体は誤タッチで切り替わらないよう対象外。Android版と同じ）
-  let swipeStartX = null;
-  $('viewAnalog').addEventListener('touchstart', (e) => {
-    swipeStartX = e.target.closest('.gauge, button') ? null : e.touches[0].clientX;
-  }, { passive: true });
-  $('viewAnalog').addEventListener('touchend', (e) => {
-    if (swipeStartX == null) return;
-    if (Math.abs(e.changedTouches[0].clientX - swipeStartX) >= SWIPE_THRESHOLD_PX) flipDials();
-    swipeStartX = null;
+  // 上下にスワイプするとデジタル画面(HUD)へ。横と縦、大きく動いた方の操作だけにする（Android版ラボと同じ）
+  let swipeStart = null;
+  $('viewAnalog').addEventListener('pointerdown', (e) => {
+    swipeStart = e.target.closest('.gauge, button, .style-menu') ? null : { x: e.clientX, y: e.clientY };
   });
+  $('viewAnalog').addEventListener('pointerup', (e) => {
+    if (swipeStart == null) return;
+    const dx = e.clientX - swipeStart.x;
+    const dy = e.clientY - swipeStart.y;
+    swipeStart = null;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) >= SWIPE_THRESHOLD_PX) flipDials();
+    } else if (Math.abs(dy) >= SWIPE_THRESHOLD_PX) {
+      enterHud();
+    }
+  });
+  $('viewAnalog').addEventListener('pointercancel', () => { swipeStart = null; });
+  $('btnMirror').addEventListener('click', () => {
+    analogMirror = !analogMirror;
+    store('analogMirror', analogMirror ? '1' : '0');
+    showScreen('live', false);
+  });
+  wireHud();
+  wireLabSettings();
+  wireDeveloper();
   $('btnClearFaults').addEventListener('click', async () => {
     const btn = $('btnClearFaults');
     btn.disabled = true;
@@ -2017,7 +2239,6 @@ function init() {
   log('ページ読み込み');
 }
 
-init();
 
 // =====================================================================
 // ラボ版: ECUの学習状態（Android版ラボ LearningScreen.kt と同じ基準・文言）
@@ -2167,3 +2388,497 @@ $('resetAgree').addEventListener('change', () => { $('resetConfirm').disabled = 
 $('resetCancel').addEventListener('click', () => $('resetDialog').close());
 $('resetConfirm').addEventListener('click', runLearnReset);
 $('btnLearnReset').addEventListener('click', openResetDialog);
+
+// =====================================================================
+// ラボ版: デジタル画面(HUD)（Android版ラボ HudScreen.kt と同じ配置・同じ色）
+//  スマホをダッシュボードに置き、フロントガラスに映して使う。背景は黒、文字だけが浮いて見える。
+//  車速はスマホのGPS（デモはデモの車速）、それ以外はECUの値。仮想の 660×400 の座標で描く。
+//  入る: アナログ画面の上下スワイプ / 出る: 上下スワイプ・長押し（アナログへ）、←（シンプルへ）
+// =====================================================================
+const HUD_W = 660;
+const HUD_H = 400;
+const HUD_LONG_PRESS_MS = 600;
+const HUD_CONTROLS_MS = 5000;
+const HUD_FAULT_TEXT = {
+  coolant: { ja: '水温センサーエラー', en: 'Coolant Sensor Error' },
+  intake: { ja: '吸気温センサーエラー', en: 'Intake Temp Sensor Error' },
+  fuelPump: { ja: '燃料ポンプ回路エラー', en: 'Fuel Pump Circuit Error' },
+  throttle: { ja: 'スロットル回路エラー', en: 'Throttle Pot Circuit Error' },
+};
+const SEGMENTS = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+
+function enterHud() { hudOn = true; showScreen('live', false); }
+function exitHud() { hudOn = false; showScreen('live', false); }
+let hudCtrlTimer = null;
+function wakeHudControls() {
+  $('hudCtrl').classList.remove('hide');
+  clearTimeout(hudCtrlTimer);
+  hudCtrlTimer = setTimeout(() => $('hudCtrl').classList.add('hide'), HUD_CONTROLS_MS);
+}
+function wireHud() {
+  let start = null;
+  let longTimer = null;
+  const view = $('viewHud');
+  view.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    start = { x: e.clientX, y: e.clientY };
+    clearTimeout(longTimer);
+    longTimer = setTimeout(() => { start = null; exitHud(); }, HUD_LONG_PRESS_MS);
+  });
+  view.addEventListener('pointermove', (e) => {
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) clearTimeout(longTimer);
+  });
+  view.addEventListener('pointerup', (e) => {
+    clearTimeout(longTimer);
+    if (!start) return;
+    const dy = e.clientY - start.y;
+    const moved = Math.hypot(e.clientX - start.x, dy);
+    start = null;
+    if (Math.abs(dy) >= SWIPE_THRESHOLD_PX) exitHud();
+    else if (moved < 10) wakeHudControls(); // タップで操作ボタンを出す
+  });
+  view.addEventListener('pointercancel', () => { clearTimeout(longTimer); start = null; });
+  $('btnHudBack').addEventListener('click', () => setMode('simple'));
+  $('btnHudMirror').addEventListener('click', () => {
+    hudMirror = !hudMirror;
+    store('hudMirror', hudMirror ? '1' : '0');
+    $('hudCanvas').classList.toggle('mirror', hudMirror);
+    $('btnHudMirror').classList.toggle('active', hudMirror);
+    wakeHudControls();
+  });
+}
+
+function hudText(ctx, text, x, y, size, color, align = 'left', bold = false) {
+  ctx.font = `${bold ? 'bold ' : ''}${size}px -apple-system, "Helvetica Neue", sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, x, y);
+}
+function hexPath(ctx, x, y, l, t, vertical) {
+  const pts = vertical
+    ? [[x + t / 2, y], [x + t, y + t / 2], [x + t, y + l - t / 2], [x + t / 2, y + l], [x, y + l - t / 2], [x, y + t / 2]]
+    : [[x, y + t / 2], [x + t / 2, y], [x + l - t / 2, y], [x + l, y + t / 2], [x + l - t / 2, y + t], [x + t / 2, y + t]];
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+function sevenSeg(ctx, x, y, w, h, ch, on, off) {
+  const t = w * 0.24;
+  const g = 1.8;
+  const sl = h / 2 - t / 2 - 2 * g;
+  const hl = w - t - 2 * g;
+  const lit = SEGMENTS[ch] || '';
+  const seg = (name, sx, sy, len, vertical) => {
+    hexPath(ctx, sx, sy, len, t, vertical);
+    ctx.fillStyle = lit.includes(name) ? on : off;
+    ctx.fill();
+  };
+  seg('a', x + t / 2 + g, y, hl, false);
+  seg('g', x + t / 2 + g, y + h / 2 - t / 2, hl, false);
+  seg('d', x + t / 2 + g, y + h - t, hl, false);
+  seg('f', x, y + t / 2 + g, sl, true);
+  seg('b', x + w - t, y + t / 2 + g, sl, true);
+  seg('e', x, y + h / 2 + g, sl, true);
+  seg('c', x + w - t, y + h / 2 + g, sl, true);
+}
+// str は数字・空白・小数点。桁数は3（小数点は数えない）に空白でそろえる。空白は消灯の桁
+function sevenSegNumber(ctx, x, y, w, h, str, on, off, gap) {
+  for (let i = 0; i < 3; i++) sevenSeg(ctx, x + i * (w + gap), y, w, h, '8', '#000', off);
+  const digits = [...str].filter((c) => c !== '.').length;
+  const padded = ' '.repeat(Math.max(0, 3 - digits)) + str;
+  let cx = x;
+  for (const c of padded) {
+    if (c === '.') {
+      const d = w * 0.24;
+      ctx.fillStyle = on;
+      ctx.fillRect(cx - gap + 3, y + h - d, d, d);
+      cx += d + 5;
+    } else {
+      sevenSeg(ctx, cx, y, w, h, c, on, off);
+      cx += w + gap;
+    }
+  }
+}
+
+function drawHud(d) {
+  const canvas = $('hudCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const s = Math.min(w / HUD_W, h / HUD_H);
+  ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (w - HUD_W * s) / 2, dpr * (h - HUD_H * s) / 2);
+
+  const speedRaw = currentSpeed();
+  const speed = speedRaw == null ? null : Math.round(speedRaw);
+  const active = FAULTS.filter((f) => d.faults[f.key]);
+  const warning = active.length === 0 ? null
+    : active.length === 1 ? tx(HUD_FAULT_TEXT[active[0].key]) : t('hudFaultMulti', active.length);
+  const gpsNote = state === 'demo' ? null
+    : (!navigator.geolocation || gpsDenied) ? t('hudGpsOff')
+      : speed == null ? t('hudGpsSearching') : null;
+
+  // タコメーター一式を左に寄せ、上部中央の時計と「6」のあたりが重ならないようにする（11-22）
+  const cx = 200;
+  const cy = 190;
+  const white = '#fff';
+  const rad = (deg) => (deg * Math.PI) / 180;
+  // 回転数: 現在値の青い弧（6000rpm以上は赤）
+  const rpm = Math.min(7000, Math.max(0, d.rpm));
+  const sweep = 225 * (rpm / 7000);
+  if (sweep > 0) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 105, rad(90), rad(90 + sweep));
+    ctx.strokeStyle = d.rpm >= 6000 ? '#FF3B30' : '#2F5BFF';
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'butt';
+    ctx.stroke();
+  }
+  // 目盛り（28本）と数字 0〜7（x1000rpm）
+  for (let i = 0; i < 28; i++) {
+    const th = 90 + (225 * (i + 0.5)) / 28;
+    const px = cx + 126 * Math.cos(rad(th));
+    const py = cy + 126 * Math.sin(rad(th));
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(rad(th));
+    ctx.fillStyle = '#8C8C8C';
+    ctx.fillRect(-7, -2.5, 14, 5);
+    ctx.restore();
+  }
+  for (let k = 0; k <= 7; k++) {
+    const th = rad(90 + (225 * k) / 7);
+    hudText(ctx, String(k), cx + 155 * Math.cos(th), cy + 155 * Math.sin(th) + 7, 22, white, 'center');
+  }
+  // センサー故障ランプ（アナログ画面と同じ4つ。正常=緑、故障=赤）
+  FAULTS.forEach((f, j) => {
+    const x = cx - 51 + j * 34;
+    ctx.beginPath();
+    ctx.arc(x, 128, 13, 0, Math.PI * 2);
+    ctx.fillStyle = d.faults[f.key] ? '#E53935' : '#43A047';
+    ctx.fill();
+    hudText(ctx, f.icon, x, 133, 13, white, 'center');
+  });
+  // 車速（GPS）。1〜2桁の時は左の桁が消灯。単位は見えている数字に合わせて右詰め
+  const sx = cx - 88;
+  sevenSegNumber(ctx, sx, 150, 52, 96, speed == null ? '' : String(Math.min(999, Math.max(0, speed))), white, '#161616', 10);
+  hudText(ctx, 'km/h', sx + 176, 270, 17, white, 'right');
+  if (gpsNote) hudText(ctx, gpsNote, 12, 392, 15, '#FFC107');
+  hudText(ctx, 'x1000/min', cx + 22, 326, 15, white);
+  ctx.fillStyle = '#2FC15A';
+  ctx.fillRect(cx + 22, 334, 128, 6);
+  // MAP（オレンジ）
+  sevenSegNumber(ctx, 432, 26, 30, 56, String(Math.min(999, Math.max(0, d.map))), '#FF9A1E', '#1A1208', 6);
+  hudText(ctx, 'MAP', 553, 52, 16, white);
+  hudText(ctx, 'kPa', 553, 74, 14, '#FF9A1E');
+  // 電圧（緑）
+  sevenSegNumber(ctx, 432, 106, 30, 56, Math.min(99.9, Math.max(0, d.battery)).toFixed(1), '#37E06D', '#0B1A0F', 6);
+  hudText(ctx, 'BATT', 553, 132, 16, white);
+  hudText(ctx, 'V', 553, 154, 14, '#37E06D');
+  // 警告の文字（センサー異常）
+  ctx.beginPath();
+  ctx.roundRect(432, 178, 196, 30, 5);
+  if (warning) {
+    ctx.fillStyle = '#C62828';
+    ctx.fill();
+    hudText(ctx, warning, 530, 199, 15, white, 'center', true);
+  } else {
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    hudText(ctx, t('hudNoErrors'), 530, 199, 15, '#555', 'center');
+  }
+  // 水温バー（120/80/40）と水温
+  [['120', '#FF7A1A', 110], ['80', '#37E06D', 80], ['40', '#3AA0FF', 40]].forEach(([label, color, min], i) => {
+    const y = 232 + i * 30;
+    hudText(ctx, label, 476, y + 10, 20, white, 'right');
+    ctx.fillStyle = d.coolant >= min ? color : '#1D1D1D';
+    ctx.fillRect(490, y, 130, 10);
+  });
+  hudText(ctx, t('hudWater'), 476, 372, 15, white, 'right');
+  sevenSegNumber(ctx, 490, 336, 28, 52, String(Math.min(999, Math.max(0, d.coolant))), white, '#161616', 6);
+  hudText(ctx, '°C', 592, 388, 24, white, 'left', true);
+}
+
+// =====================================================================
+// ラボ版: 接続画面の「ラボ版の設定」（Android版ラボ LabSettingsSlot.kt と同じ項目）
+// =====================================================================
+function wireLabSettings() {
+  const startScreen = store('startScreen') || 'last';
+  const checks = { startScreen, movement, drive: driveProfile };
+  for (const [name, value] of Object.entries(checks)) {
+    for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
+      r.checked = r.value === value;
+      r.addEventListener('change', () => {
+        if (!r.checked) return;
+        if (name === 'startScreen') store('startScreen', r.value);
+        if (name === 'movement') setMovement(r.value);
+        if (name === 'drive') { driveProfile = r.value; store('drive', r.value); }
+      });
+    }
+  }
+  $('optDev').checked = devEnabled;
+  $('optDev').addEventListener('change', (e) => setDevEnabled(e.target.checked));
+}
+
+// =====================================================================
+// ラボ版: 開発者モード（Android版ラボ DeveloperMonitor / ChangeDetector / DeveloperScreen と同じ）
+//  オンの間だけ、故障バイトやセンサー値の変化を見つけてバナーと音で知らせ、履歴を溜める。
+//  iPhoneのブラウザは振動できないので、音だけ鳴らす。
+// =====================================================================
+const DEV_MAX_EVENTS = 20;
+const DEV_MAX_TESTS = 10;
+const DEV_RECENT_MS = 15000;
+const DEV_BANNER_MS = 10000;
+const ALWAYS_FF_DTC = [3, 4]; // 10-06以降の全走行ログで常に0xFFだった（接続直後の知らせからは外す）
+const COOLANT_FALLBACK_C = 60; // 予備値（ヘインズ p89）
+const INTAKE_FALLBACK_C = 35;
+const FALLBACK_JUMP_C = 8;
+const TPS_LOW_V = 0.1;
+const TPS_HIGH_V = 4.9;
+const TPS_JUMP_V = 0.3;
+let devEnabled = store('devMode') === '1';
+const dev = { events: [], baseline: null, lastChange: [0, 0, 0, 0, 0], tests: [], prev: null, prevBytes: null, bannerTimer: null };
+let devAudio = null;
+
+function dtcBytes(d) { return [d.dtc0, d.dtc1, d.dtc2, d.dtc3, d.dtc4].map((v) => v ?? 0); }
+function bits8(v) { const b = (v & 0xff).toString(2).padStart(8, '0'); return `${b.slice(0, 4)} ${b.slice(4)}`; }
+function clockSec(ms) { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+
+function setDevEnabled(on) {
+  devEnabled = on;
+  store('devMode', on ? '1' : '0');
+  if (on) unlockDevAudio();
+  else hideDevBanner();
+  $('optDev').checked = on;
+  updateDevOverlay();
+  log(`開発者モード ${on ? 'ON' : 'OFF'}`);
+}
+function devResetSession() { dev.prev = null; dev.prevBytes = null; }
+function updateDevOverlay() { $('devBtn').hidden = !devEnabled; }
+
+// 前回と比べて「実車のセンサー故障テストで見たい変化」を文章にする（ChangeDetector.kt と同じ）
+function devDetect(cur) {
+  const p = dev.prev;
+  dev.prev = cur;
+  const out = [];
+  const curBytes = dtcBytes(cur);
+  if (!p) {
+    curBytes.forEach((v, i) => { if (v !== 0 && !ALWAYS_FF_DTC.includes(i)) out.push(`接続直後からdtc${i}=${bits8(v)}`); });
+    return out;
+  }
+  const prevBytes = dtcBytes(p);
+  curBytes.forEach((v, i) => {
+    const before = prevBytes[i];
+    if (v === before) return;
+    const diff = v ^ before;
+    const bits = [7, 6, 5, 4, 3, 2, 1, 0].filter((b) => diff & (1 << b)).map((b) => `bit${b}${v & (1 << b) ? 'ON' : 'OFF'}`).join(' ');
+    out.push(`dtc${i} ${bits8(before)}→${bits8(v)} (${bits})`);
+  });
+  if (cur.coolant === COOLANT_FALLBACK_C && Math.abs(cur.coolant - p.coolant) >= FALLBACK_JUMP_C) {
+    out.push(`水温が予備値(${COOLANT_FALLBACK_C}℃)に急変 (${p.coolant}→${cur.coolant})`);
+  }
+  if (cur.intake === INTAKE_FALLBACK_C && Math.abs(cur.intake - p.intake) >= FALLBACK_JUMP_C) {
+    out.push(`吸気温が予備値(${INTAKE_FALLBACK_C}℃)に急変 (${p.intake}→${cur.intake})`);
+  }
+  if (cur.crankshaftPos != null && cur.crankshaftPos !== p.crankshaftPos) {
+    out.push(`クランク(0x19) ${p.crankshaftPos}→${cur.crankshaftPos} (回転数${cur.rpm})`);
+  }
+  const v = cur.tpsV;
+  const pv = p.tpsV;
+  if (v <= TPS_LOW_V && pv >= TPS_LOW_V + TPS_JUMP_V) out.push(`TPS電圧が0V付近に急変 (${pv.toFixed(2)}→${v.toFixed(2)}V)`);
+  if (v >= TPS_HIGH_V && pv <= TPS_HIGH_V - TPS_JUMP_V) out.push(`TPS電圧が5V付近に急変 (${pv.toFixed(2)}→${v.toFixed(2)}V)`);
+  return out;
+}
+
+function devOnData(d) {
+  if (!devEnabled) return;
+  if (!dev.baseline) dev.baseline = d;
+  const bytes = dtcBytes(d);
+  if (dev.prevBytes) {
+    const now = Date.now();
+    bytes.forEach((v, i) => { if (v !== dev.prevBytes[i]) dev.lastChange[i] = now; });
+  }
+  dev.prevBytes = bytes;
+  const texts = devDetect(d);
+  if (!texts.length) return;
+  const now = Date.now();
+  const events = texts.map((text) => ({ time: now, text }));
+  events.forEach((e) => log(`[dev] ${e.text}`));
+  dev.events = [...events.reverse(), ...dev.events].slice(0, DEV_MAX_EVENTS);
+  showDevBanner(events[0]);
+  devBeep();
+}
+function showDevBanner(e) {
+  const b = $('devBanner');
+  b.textContent = `変化 ${clockSec(e.time)}  ${e.text}`;
+  b.hidden = false;
+  clearTimeout(dev.bannerTimer);
+  dev.bannerTimer = setTimeout(hideDevBanner, DEV_BANNER_MS);
+}
+function hideDevBanner() { $('devBanner').hidden = true; clearTimeout(dev.bannerTimer); }
+// iPhoneは、画面を触った時に音の準備をしておかないと鳴らせない
+function unlockDevAudio() {
+  try {
+    if (!devAudio) devAudio = new (window.AudioContext || window.webkitAudioContext)();
+    if (devAudio.state === 'suspended') devAudio.resume();
+  } catch (e) { /* 音が使えない端末は鳴らさない */ }
+}
+function devBeep() {
+  if (!devAudio) return;
+  try {
+    const osc = devAudio.createOscillator();
+    const gain = devAudio.createGain();
+    osc.frequency.value = 1200;
+    gain.gain.value = 0.25;
+    osc.connect(gain).connect(devAudio.destination);
+    osc.start();
+    osc.stop(devAudio.currentTime + 0.25);
+  } catch (e) { /* 無視 */ }
+}
+function devAddTest(record) {
+  log(`[dev] actuator test ${record.name} success=${record.success} before=${record.before?.map(bits8).join(',')} after=${record.after?.map(bits8).join(',')}`);
+  dev.tests = [record, ...dev.tests].slice(0, DEV_MAX_TESTS);
+  renderDevTests();
+}
+
+// 8ビットの表示。基準と違うビットは赤、直近に変わったバイトは橙
+function bitsHtml(value, reference, recent) {
+  const bits = bits8(value);
+  const ref = reference == null ? null : bits8(reference);
+  return [...bits].map((c, i) => {
+    if (c === ' ') return ' ';
+    if (ref && ref[i] !== c) return `<b>${c}</b>`;
+    return recent ? `<i>${c}</i>` : c;
+  }).join('');
+}
+function renderDeveloper() {
+  const d = lastData;
+  const now = Date.now();
+  $('devConn').textContent = `接続: ${state}　／　赤=基準から変わったビット、橙=直近15秒に変わったバイト`;
+  $('btnDevBaseline').disabled = !d;
+  // 故障バイト
+  let html = '<h3>故障バイト（0x80: dtc0・dtc1 / 0x7D: dtc2〜dtc4）</h3>';
+  if (!d) {
+    html += '<p class="note">データ待ち</p>';
+  } else {
+    const base = dev.baseline ? dtcBytes(dev.baseline) : null;
+    dtcBytes(d).forEach((v, i) => {
+      const tch = dev.lastChange[i];
+      const recent = tch !== 0 && now - tch < DEV_RECENT_MS;
+      html += `<div><span class="mono">dtc${i} </span><span class="mono bits">${bitsHtml(v, base?.[i], recent)}</span>`
+        + `<span class="when">${tch ? `最終変化 ${clockSec(tch)}` : ''}</span></div>`;
+    });
+    html += `<p class="note">${base ? `基準: ${base.map((b) => bits8(b).replace(' ', '')).join(' ')}` : '基準: まだ無し'}</p>`;
+  }
+  $('devBytes').innerHTML = html;
+  // 基準との差（センサー値）
+  const b = dev.baseline;
+  let diff = '<h3>基準との差（センサー値）</h3>';
+  if (!d || !b) {
+    diff += '<p class="note">基準かデータがまだありません</p>';
+  } else {
+    const f = (x, n) => (x == null ? '--' : Number(x).toFixed(n));
+    const row = (name, cur, base, changed, note = '') =>
+      `<tr><td>${esc(name)}</td><td class="base">${esc(base)}</td><td class="${changed ? 'changed' : ''}">${esc(cur)}</td><td class="note">${esc(note)}</td></tr>`;
+    diff += '<table><tr><td>項目</td><td>基準</td><td>今</td><td></td></tr>'
+      + row('吸気温℃', d.intake, b.intake, d.intake !== b.intake, d.intake === INTAKE_FALLBACK_C ? '予備値と同じ' : '')
+      + row('水温℃', d.coolant, b.coolant, d.coolant !== b.coolant, d.coolant === COOLANT_FALLBACK_C ? '予備値と同じ' : '')
+      + row('MAP kPa', d.map, b.map, d.map !== b.map)
+      + row('TPS電圧V', f(d.tpsV, 2), f(b.tpsV, 2), Math.abs(d.tpsV - b.tpsV) >= 0.1,
+        d.tpsV <= TPS_LOW_V ? '0V付近' : d.tpsV >= TPS_HIGH_V ? '5V付近' : '')
+      + row('スロットル角°', f(d.throttleAngle, 1), f(b.throttleAngle, 1), Math.abs((d.throttleAngle ?? 0) - (b.throttleAngle ?? 0)) >= 1)
+      + row('回転数', d.rpm, b.rpm, d.rpm !== b.rpm)
+      + row('クランク(0x19)', d.crankshaftPos ?? '--', b.crankshaftPos ?? '--', d.crankshaftPos !== b.crankshaftPos,
+        d.crankshaftPos === 0 ? '0(MEMSFCRは故障扱い)' : '')
+      + row('進角ｵﾌｾｯﾄ(0x15)', d.advanceOffset ?? '--', b.advanceOffset ?? '--', d.advanceOffset !== b.advanceOffset)
+      + row('点火進角°', f(d.ignition, 1), f(b.ignition, 1), Math.abs(d.ignition - b.ignition) >= 2)
+      + row('電圧V', f(d.battery, 1), f(b.battery, 1), Math.abs(d.battery - b.battery) >= 0.5)
+      + row('IAC位置', d.iac, b.iac, d.iac !== b.iac)
+      + row('パージ%', d.canister ?? '--', b.canister ?? '--', d.canister !== b.canister)
+      + row('ラムダmV', d.lambdaMv ?? '--', b.lambdaMv ?? '--', Math.abs((d.lambdaMv ?? 0) - (b.lambdaMv ?? 0)) >= 100)
+      + '</table>';
+  }
+  $('devDiff').innerHTML = diff;
+  // 変化の履歴
+  $('devEvents').innerHTML = dev.events.length
+    ? dev.events.map((e) => `<div class="dev-event"><span class="mono">${clockSec(e.time)}</span>  ${esc(e.text)}</div>`).join('')
+    : '<p class="note">まだ変化はありません</p>';
+}
+// 部品テストの前後（部品テスト画面の下に、開発者モードの時だけ出す）
+function renderDevTests() {
+  const box = $('devTests');
+  box.hidden = !devEnabled;
+  if (!devEnabled) return;
+  let html = '<h3>開発者: 部品テストの前後の故障バイト</h3>';
+  if (!dev.tests.length) html += '<p class="note">テストを押すと、押す前と2秒後を並べて出します</p>';
+  for (const r of dev.tests) {
+    html += `<p>${clockSec(r.time)} ${esc(r.name)} ${r.success ? '' : '(失敗)'}</p>`;
+    for (let i = 0; i < 5; i++) {
+      const b = r.before?.[i];
+      const a = r.after?.[i];
+      html += `<div class="mono bits" style="font-size:14px">dtc${i} ${b != null ? bitsHtml(b, null) : '--------'} → ${a != null ? bitsHtml(a, b) : '--------'}</div>`;
+    }
+  }
+  box.innerHTML = html;
+}
+function wireDeveloper() {
+  $('devBtn').addEventListener('click', () => { unlockDevAudio(); if (screen !== 'developer') showScreen('developer'); });
+  $('devBanner').addEventListener('click', () => { hideDevBanner(); if (screen !== 'developer') showScreen('developer'); });
+  $('btnDevBaseline').addEventListener('click', () => { dev.baseline = lastData; log(`[dev] baseline recorded: dtc=${lastData ? dtcBytes(lastData).map(bits8).join(',') : ''}`); render(); });
+  $('btnDevClear').addEventListener('click', () => {
+    dev.events = []; dev.tests = []; dev.lastChange = [0, 0, 0, 0, 0];
+    hideDevBanner();
+    render();
+  });
+  $('btnDevOff').addEventListener('click', () => { setDevEnabled(false); goBack(); });
+  document.addEventListener('pointerdown', () => { if (devEnabled) unlockDevAudio(); }, { once: true });
+  setInterval(() => { if (screen === 'developer') renderDeveloper(); }, 1000);
+  updateDevOverlay();
+}
+
+// =====================================================================
+// ラボ版: ログ一覧の「解析する」（Android版ラボ LogListScreen.kt と同じ形式）
+//  ログを圧縮して URL の # の後ろに入れ、ログ解析ページを開く:
+//  #log=<raw deflate を base64url(=なし)>&name=<ファイル名>
+// =====================================================================
+const ANALYZER_URL = 'https://rovermems.github.io/RoverMEMS/';
+// これより長いと開けないブラウザがあるので、解析ページだけ開いて「読み込む」で選んでもらう
+const MAX_HASH_CHARS = 1500000;
+async function openInAnalyzer(meta) {
+  // 先に新しいタブを開いておく（圧縮を待ってから開くと、ポップアップとして止められるため）
+  const win = window.open('', '_blank');
+  let url = ANALYZER_URL;
+  let message = null;
+  try {
+    if (logger.cur && logger.cur.id === meta.id) await flushLog();
+    const text = await readLogText(meta.id);
+    if (typeof CompressionStream === 'undefined') throw new Error('CompressionStream なし');
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const encoded = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (encoded.length > MAX_HASH_CHARS) message = t('analyzeTooBig');
+    else url = `${ANALYZER_URL}#log=${encoded}&name=${encodeURIComponent(meta.name)}`;
+  } catch (e) {
+    log(`解析ページへ渡せなかった: ${e.message}`);
+    message = t('analyzeNoSupport');
+  }
+  if (win) win.location.href = url;
+  else window.open(url, '_blank');
+  if (message) alert(message);
+}
+
+// ラボ版の追加分（下の方で const/let を宣言している）を読み込んでから始める
+init();

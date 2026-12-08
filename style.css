@@ -112,7 +112,7 @@ body.mode-analog main { padding: 0; }
   max-width: none; margin: 0; padding: 0;
   position: relative; height: 100dvh;
   background: #2a1c10 url(img/wood.jpg) center / cover no-repeat;
-  overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: pan-y;
+  overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none;
 }
 .dials {
   display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
@@ -137,12 +137,12 @@ body.mode-analog main { padding: 0; }
 .gauge .needle, .gauge .shadow {
   top: -15.2%;
   transform-origin: 50% 65.2%;
-  transform: rotate(var(--rot, -120deg)) scale(1.12, 1);
+  transform: rotate(var(--rot, -120deg)) scale(1.12, var(--nl, 1));
 }
 .gauge .spy { --rot: var(--spy, -120deg); }
 /* 針の影: 左上からの光なので、回っても右下へずらす（回転の後で平行移動） */
-.gauge .shadow.main { opacity: 0.38; transform: translate(0.88%, 1.41%) rotate(var(--rot, -120deg)) scale(1.12, 1); }
-.gauge .shadow.spy { opacity: 0.30; transform: translate(0.59%, 0.94%) rotate(var(--rot, -120deg)) scale(1.12, 1); }
+.gauge .shadow.main { opacity: 0.38; transform: translate(0.88%, 1.41%) rotate(var(--rot, -120deg)) scale(1.12, var(--nl, 1)); }
+.gauge .shadow.spy { opacity: 0.30; transform: translate(0.59%, 0.94%) rotate(var(--rot, -120deg)) scale(1.12, var(--nl, 1)); }
 .gauge:not(.with-spy) .spy { display: none; }
 .gauge .hub { width: 17.7%; height: 17.7%; left: 41.15%; top: 41.15%; }
 /* 夜: 電球の光が外周から漏れてくる見た目（Android版 drawNightLighting と同じ色） */
@@ -281,3 +281,53 @@ button.danger:disabled { opacity: 0.4; }
 .learn-risks { padding-left: 18px; font-size: 14px; } .learn-risks li { margin-bottom: 6px; }
 .learn-check { display: block; margin: 10px 0; font-size: 15px; }
 #resetDialog .row-buttons { display: flex; gap: 8px; } #resetDialog .row-buttons button { flex: 1; }
+
+/* ---------- ラボ版: スピードメーターの数値窓（画像の窓より大きい黒い窓を上から重ねる） ---------- */
+.gauge .digital.cover { background: #0c0c0c; border-radius: 6px; }
+/* ---------- ラボ版: アナログ画面の左右反転（操作ボタンは読めるように反転しない） ---------- */
+.view.analog.mirror .dials, .view.analog.mirror .lamps { transform: scaleX(-1); }
+.view.analog.mirror .analog-top { transform: translateX(-50%) scaleX(-1); }
+button.round.labeled { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+button.round.labeled svg { width: 18px; height: 18px; margin: 0; }
+button.round.labeled small { font-size: 8px; font-weight: 700; }
+button.round.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35); }
+/* ---------- ラボ版: デジタル画面(HUD) ---------- */
+body.mode-hud .bar, body.mode-hud .diag { display: none; }
+body.mode-hud { background: #000; }
+body.mode-hud main { padding: 0; }
+.view.hud {
+  max-width: none; margin: 0; padding: 0; position: relative; height: 100dvh; background: #000;
+  overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none;
+}
+#hudCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#hudCanvas.mirror { transform: scaleX(-1); }
+.hud-ctrl { transition: opacity 0.4s; }
+.hud-ctrl.hide { opacity: 0; pointer-events: none; }
+/* ---------- ラボ版: 接続画面の設定欄 ---------- */
+.lab-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-top: 16px; }
+.lab-card h2 { font-size: 15px; margin: 0 0 6px; }
+.lab-card label { display: block; padding: 6px 0; }
+.lab-card .lab-head { margin: 10px 0 0; font-weight: 600; font-size: 14px; }
+/* ---------- ラボ版: 開発者モード ---------- */
+.dev-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.dev-card h3 { font-size: 14px; margin: 0 0 6px; }
+.dev-card .mono { font-family: ui-monospace, Menlo, monospace; }
+.dev-card .bits { font-size: 19px; }
+.dev-card .bits b { background: #e53935; color: #fff; }
+.dev-card .bits i { color: #ffb300; font-style: normal; font-weight: 700; }
+.dev-card .when { font-size: 11px; color: var(--muted); margin-left: 6px; }
+.dev-card table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dev-card td { padding: 2px 4px; }
+.dev-card td.base { color: var(--muted); }
+.dev-card td.changed { color: #e53935; font-weight: 700; }
+.dev-card td.note { color: #ffb300; font-size: 11px; }
+.dev-h { font-size: 15px; margin: 12px 0 4px; }
+.dev-event { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 4px 0; font-size: 13px; }
+.dev-banner {
+  position: fixed; left: 0; right: 0; top: 0; z-index: 200; background: #e53935; color: #fff; font-weight: 700;
+  font-size: 15px; padding: calc(env(safe-area-inset-top) + 14px) 12px 14px;
+}
+.dev-btn {
+  position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); z-index: 200;
+  background: rgba(68, 68, 68, 0.8); color: #fff; font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 4px;
+}
