@@ -28,6 +28,9 @@ const APP_VERSION = '0.9.4-lab';
 // ラボ版: 0xFB（ステップモーター位置）をこの回数に1回読む。答えないECUは3回続けて失敗したらその接続中は読まない
 const IAC_FB_EVERY = 20;
 const GIVE_UP_IAC_FB_AFTER = 3;
+// 12-10: 0xFBの定期読み取りは止める（Android版ラボと同じ）。カイさんのMEMS1.3では0xFBを送ると
+// IAC(0x80の18番目)がその場の値で固まり、ギアを入れた時に開かずアイドルが下がった。
+const READ_IAC_FB = false;
 const ECHO_TIMEOUT_MS = 1500;
 const FRAME_TIMEOUT_MS = 3000;
 const GATT_CONNECT_TIMEOUT_MS = 8000;
@@ -56,7 +59,7 @@ const LOG_HEADER = '#time,engineSpeed,waterTemp,intakeAirTemp,throttleVoltage,'
   + 'lambdaFrequency,lambdaDutyCycle,lambdaStatus,longTermFuelTrim,shortTermFuelTrim,'
   + 'purgeDutyCycle,dtc2,dtc3,dtc4,idleHot,idleSpeedOffset,dtc0,dtc1,'
   // ラボ版の追加列（Android版ラボと同じ名前）
-  + 'crankshaftPos,ignitionAdvanceOffset,gpsSpeed,stepperLimit,iacPositionFb';
+  + 'crankshaftPos,ignitionAdvanceOffset,gpsSpeed,stepperLimit,iacPositionFb,gearSignal';
 const MAX_LOG_FILES = 50;
 const LOG_AUTO_STOP_AFTER_MS = 30000;
 const LOG_FLUSH_INTERVAL_MS = 3000;
@@ -409,7 +412,8 @@ const HELP = {
   trimLong: { ja: 'ECUが燃料の基本量に足し引きしている量の、落ち着いた平均です。+は足している、-は減らしている。ずっと0付近なら調子が良い証拠です。', en: 'The settled average of how much fuel the ECU adds (+) or removes (-). Staying near 0 means things are well matched.' },
   trimShort: { ja: '燃料の足し引きの、今この瞬間の素早い調整量です。+は足している、-は減らしています。', en: 'The fast, moment-to-moment fuel correction. + adds fuel, - removes it.' },
   canister: { ja: 'キャニスターにたまった燃料の蒸気を吸気側へ戻すバルブの開き具合です。資料では「使われない」とされますが、実車では0〜80で動いていました。参考値です。', en: 'How far open the valve is that returns fuel vapour from the canister to the intake. Documented as unused, but it moved 0-80 on a real car. Reference only.' },
-  idleSwitch: { ja: 'アクセルから完全に足を離している(スロットル全閉)時にONになるスイッチです。', en: 'ON when your foot is fully off the accelerator (throttle closed).' },
+  idleSwitch: { ja: 'アクセルから完全に足を離している(スロットル全閉)時にONになるスイッチです。ローバーミニSPiの実車では、アクセルを離していてもOFFのままでした。', en: 'ON when your foot is fully off the accelerator (throttle closed). On a real Mini SPi it stayed OFF even with the foot off.' },
+  gearSignal: { ja: 'AT車で、ギアを入れるとONになる信号です(実車の2速で確認)。ONになると、ECUはアイドリングが下がらないよう空気を足します。MT車ではエアコンの信号の可能性があります。', en: 'On automatics, turns ON when a gear is selected (checked in 2nd on a real car). When it is ON, the ECU adds air so the idle does not drop. On manual cars it may be the A/C signal instead.' },
   parkNeutral: { ja: 'AT車で、シフトがPかNに入っているかを表すスイッチです(MemsFCRによる)。実車では走行中もONのままのことがあり、意味は確認中です。', en: 'On automatics, whether the shifter is in P or N (per MemsFCR). On a real car it sometimes stayed ON while driving, so this is still being checked.' },
   coil: { ja: '点火コイルに電気をためた時間です。長すぎる時は、コイルや配線の不具合のサインのことがあります。', en: 'How long the ignition coil was charged. Too long can point to a coil or wiring problem.' },
   faults: { ja: 'ECUが自分で「このセンサー・回路がおかしい」と見つけた時に赤くなります。センサーやコネクター、配線を確認してください。', en: 'Turns red when the ECU itself detects a problem with that sensor or circuit. Check the sensor, connector and wiring.' },
@@ -654,6 +658,8 @@ function parseFrames(f80, f7d) {
     battery: f80[8] / 10,
     tpsV: f80[9] * 0.02,
     parkNeutral: f80[12] !== 0,
+    // offset 11: AT車でギアを入れるとON（12-10実車・2速で確認。MEMSFCRの呼び名は「aircon」）
+    gearSignal: f80[11] !== 0,
     // 0x80の故障バイトそのまま。画面に出しているのは下の4ビットだけ（残りは実車テストでどれが動くか確かめる用）
     dtc0: f80[13],
     dtc1: f80[14],
@@ -663,8 +669,9 @@ function parseFrames(f80, f7d) {
       fuelPump: (f80[14] & 0x02) !== 0,
       throttle: (f80[14] & 0x80) !== 0,
     },
-    // アイドルスイッチは offset 18 の bit4（MemsData.kt のコメント参照）
-    idleSwitch: (f80[18] & 0x10) !== 0,
+    // アイドルスイッチは offset 10（librosco・MEMSFCRと同じ）。12-10まではoffset 18のbit4を
+    // 使っていたが、実車でIACの数字に合わせて変わるだけだと分かった（MemsData.kt のコメント参照）
+    idleSwitch: f80[10] !== 0,
     iac: f80[18],
     // MEMSFCRの解析で使う生の値（ログ解析ツール用）
     idleHot: f80[16],
@@ -793,7 +800,7 @@ async function pollLoop(my) {
       lastDtc0 = f80[13];
       lastDtc1 = f80[14];
     }
-    if (!skipIacFb && cycle % IAC_FB_EVERY === 1) {
+    if (READ_IAC_FB && !skipIacFb && cycle % IAC_FB_EVERY === 1) {
       const r = (await sendCommand(CMD.IAC_POSITION)) ? await readExactly(1, ECHO_TIMEOUT_MS) : null;
       if (r) { lastIacFb = r[0]; failIacFb = 0; }
       else if (++failIacFb >= GIVE_UP_IAC_FB_AFTER) { skipIacFb = true; log('△ ECUが0xFBに答えないので、ステップ位置の読み取りをやめます'); }
@@ -1214,6 +1221,8 @@ function logSample(d) {
     // GPS車速(km/h)。GPSを使う画面を出していない・電波が無い間は空欄（Android版ラボと同じ）
     gpsSpeedKmh == null ? '' : gpsSpeedKmh.toFixed(1),
     d.stepperLimit ?? '', d.iacFb ?? '',
+    // ギア信号(0x80 offset 11)。Android版ラボと同じ列
+    d.gearSignal ?? '',
   ].join(','));
 }
 function flushLog() {
@@ -1682,7 +1691,8 @@ function detailRows(d) {
     // MEMSFCRのサイトでは未使用とあるが、実車（10-05）では0〜80で動いていた
     [L('キャニスターパージデューティ比', 'Canister Purge Duty Cycle'), num(d.canister), 'canister'],
     [L('アイドルスイッチ', 'Idle Switch'), d.idleSwitch ? 'ON' : 'OFF', 'idleSwitch'],
-    [L('パーキング/ニュートラルスイッチ', 'Park/Neutral Switch'), d.parkNeutral ? 'ON' : 'OFF', 'parkNeutral'],
+    // パーキング/ニュートラル(offset 12)は実車で常にONだったため、ギア信号(offset 11)を表示する(12-10)
+    [L('ギア信号', 'Gear Signal'), d.gearSignal ? 'ON' : 'OFF', 'gearSignal'],
     [L('コイル時間', 'Coil Time'), `${Math.round(d.coilMs * 1000)} µs`, 'coil'],
   ];
 }
@@ -2265,7 +2275,8 @@ function renderLearning(d) {
   const body = $('learnBody');
   if (!d) { body.innerHTML = `<p class="waiting">${esc(t('waiting'))}</p>`; updateResetCard(d); return; }
   const warm = d.coolant >= LEARN.WARM_C;
-  const idling = d.rpm > 0 && d.rpm <= LEARN.MAX_IDLE_RPM && d.idleSwitch;
+  // アイドルスイッチはミニSPiの実車で常にOFFだったため、回転数だけで判断する(12-10)
+  const idling = d.rpm > 0 && d.rpm <= LEARN.MAX_IDLE_RPM;
   const has7d = d.ltft != null;
   let h = '';
 
