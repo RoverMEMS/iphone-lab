@@ -412,7 +412,7 @@ const HELP = {
   trimLong: { ja: 'ECUが燃料の基本量に足し引きしている量の、落ち着いた平均です。+は足している、-は減らしている。ずっと0付近なら調子が良い証拠です。', en: 'The settled average of how much fuel the ECU adds (+) or removes (-). Staying near 0 means things are well matched.' },
   trimShort: { ja: '燃料の足し引きの、今この瞬間の素早い調整量です。+は足している、-は減らしています。', en: 'The fast, moment-to-moment fuel correction. + adds fuel, - removes it.' },
   canister: { ja: 'キャニスターにたまった燃料の蒸気を吸気側へ戻すバルブの開き具合です。資料では「使われない」とされますが、実車では0〜80で動いていました。参考値です。', en: 'How far open the valve is that returns fuel vapour from the canister to the intake. Documented as unused, but it moved 0-80 on a real car. Reference only.' },
-  idleSwitch: { ja: 'アクセルから完全に足を離している(スロットル全閉)時にONになるスイッチです。ローバーミニSPiの実車では、アクセルを離していてもOFFのままでした。', en: 'ON when your foot is fully off the accelerator (throttle closed). On a real Mini SPi it stayed OFF even with the foot off.' },
+  idleSwitch: { ja: 'アクセルペダルに付いているスイッチです。ECUはこのスイッチで、アクセルが戻っている(アイドル)かを判断します。アクセルを踏むとON、足を離すとOFFになります(ECUが送ってくる値をそのまま表示しています)。', en: 'The switch on the accelerator pedal. The ECU uses it to know when the throttle is closed (idle). ON when you press the pedal, OFF when your foot is off (shown exactly as the ECU sends it).' },
   gearSignal: { ja: 'AT車で、ギアを入れるとONになる信号です(実車の2速で確認)。ONになると、ECUはアイドリングが下がらないよう空気を足します。MT車ではエアコンの信号の可能性があります。', en: 'On automatics, turns ON when a gear is selected (checked in 2nd on a real car). When it is ON, the ECU adds air so the idle does not drop. On manual cars it may be the A/C signal instead.' },
   parkNeutral: { ja: 'AT車で、シフトがPかNに入っているかを表すスイッチです(MemsFCRによる)。実車では走行中もONのままのことがあり、意味は確認中です。', en: 'On automatics, whether the shifter is in P or N (per MemsFCR). On a real car it sometimes stayed ON while driving, so this is still being checked.' },
   coil: { ja: '点火コイルに電気をためた時間です。長すぎる時は、コイルや配線の不具合のサインのことがあります。', en: 'How long the ignition coil was charged. Too long can point to a coil or wiring problem.' },
@@ -1032,7 +1032,7 @@ function startDemo() {
       tpsV: 0.56 + rev * 1.4,
       parkNeutral: false,
       faults: { coolant: false, intake: false, fuelPump: false, throttle: false },
-      idleSwitch: rev === 0, iac: 45, idleDeviation: Math.round(wobble), ignition: 12 + rev * 18,
+      idleSwitch: rev > 0, iac: 45, idleDeviation: Math.round(wobble), ignition: 12 + rev * 18,
       coilMs: 3.2, throttleAngle: rev * 40, afr: 14.7, lambdaMv: Math.round(450 + Math.sin(sec * 5) * 380),
       lambdaFreq: 12, lambdaDuty: 50, lambdaStatus: true, closedLoop: rev === 0, ltft: 2, stft: 0,
       canister: 0, idleBase: 30, idleError: 0, ambient: 200, fuelTemp: 200, dtc0: 0, dtc1: 0, dtc2: 0, dtc3: 0, dtc4: 0, idleHot: 30, idleSpeedOffset: 0,
@@ -1046,7 +1046,7 @@ function startDemo() {
       const rpm = Math.max(0, Math.round(circuit.rpm + 25 * Math.sin(sec * 2) + Math.random() * 20 - 10));
       Object.assign(d, {
         rpm, map: Math.round(35 + load * 60), tpsV: Math.min(4.5, 0.35 + load * 3.9), throttleAngle: load * 78,
-        idleSwitch: load < 0.1 && rpm < 1200, closedLoop: load < 0.5, ignition: 8 + 14 * (1 - load),
+        idleSwitch: load >= 0.1, closedLoop: load < 0.5, ignition: 8 + 14 * (1 - load),
       });
     }
     let revving = false;
@@ -1056,7 +1056,7 @@ function startDemo() {
       Object.assign(d, {
         rpm: cranking ? 220 + Math.round(Math.random() * 30 - 15) : 0,
         battery: cranking ? 10.8 : 12.4, map: 98, tpsV: 0.56, coolant: 62, ignition: 0,
-        idleSwitch: true, closedLoop: false, lambdaMv: 450, throttleAngle: 0,
+        idleSwitch: false, closedLoop: false, lambdaMv: 450, throttleAngle: 0,
       });
     } else {
       const revT = demoRevAt == null ? null : (now - demoRevAt) / 1000;
@@ -1065,7 +1065,7 @@ function startDemo() {
         const [load, rpm] = revProfile(revT, 860);
         Object.assign(d, {
           rpm: Math.round(rpm), map: Math.round(30 + load * 60), tpsV: 0.56 + load * 3.4,
-          throttleAngle: load * 80, idleSwitch: load < 0.1, closedLoop: false,
+          throttleAngle: load * 80, idleSwitch: load >= 0.1, closedLoop: false,
         });
       }
     }
@@ -1690,7 +1690,7 @@ function detailRows(d) {
     [L('燃料トリム(短期)', 'Fuel Trim (Short)'), d.stft == null ? '--' : signed(d.stft), 'trimShort'],
     // MEMSFCRのサイトでは未使用とあるが、実車（10-05）では0〜80で動いていた
     [L('キャニスターパージデューティ比', 'Canister Purge Duty Cycle'), num(d.canister), 'canister'],
-    [L('アイドルスイッチ', 'Idle Switch'), d.idleSwitch ? 'ON' : 'OFF', 'idleSwitch'],
+    [L('アクセルペダルスイッチ', 'Accelerator Pedal Switch'), d.idleSwitch ? 'ON' : 'OFF', 'idleSwitch'],
     // パーキング/ニュートラル(offset 12)は実車で常にONだったため、ギア信号(offset 11)を表示する(12-10)
     [L('ギア信号', 'Gear Signal'), d.gearSignal ? 'ON' : 'OFF', 'gearSignal'],
     [L('コイル時間', 'Coil Time'), `${Math.round(d.coilMs * 1000)} µs`, 'coil'],
@@ -2275,7 +2275,7 @@ function renderLearning(d) {
   const body = $('learnBody');
   if (!d) { body.innerHTML = `<p class="waiting">${esc(t('waiting'))}</p>`; updateResetCard(d); return; }
   const warm = d.coolant >= LEARN.WARM_C;
-  // アイドルスイッチはミニSPiの実車で常にOFFだったため、回転数だけで判断する(12-10)
+  // アイドル判定は回転数だけで行う(12-10)。offset 10は「アクセルペダルスイッチ」で、ミニSPiの実車では踏むと1・離すと0(12-11)
   const idling = d.rpm > 0 && d.rpm <= LEARN.MAX_IDLE_RPM;
   const has7d = d.ltft != null;
   let h = '';
