@@ -1302,14 +1302,41 @@ let hudMirror = store('hudMirror') === '1';
 
 function isLive() { return ['connecting', 'connected', 'reconnecting', 'demo'].includes(state); }
 
-function onData(d, record) {
+// ---------- 画面表示用の「読み違い」除外（Android版 GlitchFilter.kt と同じ考え方・同じ数値） ----------
+// MEMSの返事には誤り検出が無く、1回だけ値が化けることがある。ありえない値や急な飛びは1回だけ保留し、
+// 次の読み取りは必ずそのまま通す（本当に続く異常は1回遅れるだけで表示される）。ログには生の値を残す。
+const GLITCH_CONFIRM_MS = 1000; // 次の読み取りが来ないときは、この時間で保留した値を表示する
+let glitchHeld = false;
+let glitchTimer = null;
+function isGlitch(last, now) {
+  if (now.rpm > 8000 || now.coolant > 130 || now.intake > 130 || now.ignition > 60) return true;
+  if (!last) return false;
+  return Math.abs(now.rpm - last.rpm) > 1500 || Math.abs(now.coolant - last.coolant) > 15
+    || Math.abs(now.intake - last.intake) > 15 || Math.abs(now.ignition - last.ignition) > 25;
+}
+function resetGlitchFilter() {
+  clearTimeout(glitchTimer);
+  glitchHeld = false;
+}
+function showData(d) {
+  resetGlitchFilter();
   lastData = d;
-  requestOpeningOnce();
-  devOnData(d);
   history.push(d);
   if (history.length > MAX_HISTORY_SIZE) history.shift();
-  if (record) logSample(d);
   render();
+}
+
+function onData(d, record) {
+  requestOpeningOnce();
+  devOnData(d);
+  if (record) logSample(d);
+  clearTimeout(glitchTimer);
+  if (!glitchHeld && isGlitch(lastData, d)) {
+    glitchHeld = true;
+    glitchTimer = setTimeout(() => showData(d), GLITCH_CONFIRM_MS);
+    return;
+  }
+  showData(d);
 }
 
 function setState(next, message) {
@@ -1322,11 +1349,13 @@ function setState(next, message) {
     hudOn = false;
     devResetSession();
     resetOpening();
+    resetGlitchFilter();
     history = [];
     lastData = null;
     showScreen('live', false);
   }
   if (!live) {
+    resetGlitchFilter();
     lastData = null;
     history = [];
     if (screen === 'live' || screen === 'actuator' || screen === 'learning') { backStack = []; showScreen('connect', false); }
