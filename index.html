@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c1a17">
 <title>ローバーミニ MEMS診断（ラボ版）</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261222lab">
+<link rel="stylesheet" href="style.css?v=20261222lab4">
 </head>
 <body>
 
@@ -26,9 +26,11 @@
     <button data-mode="detail" data-i18n="modeDetail"></button>
     <button data-mode="charts" data-i18n="modeCharts"></button>
     <button data-mode="analog" data-i18n="modeAnalog"></button>
+    <button id="menuDigital" data-i18n="modeDigital"></button>
     <hr>
     <button data-go="actuator" data-i18n="actuatorTitle"></button>
     <button data-go="learning">ECUの学習状態</button>
+    <button data-go="ignition">点火時期の補正（試験中）</button>
     <button data-go="logs" data-i18n="logList"></button>
   </div>
 </header>
@@ -170,6 +172,42 @@
     <button class="primary wide" data-back data-i18n="back"></button>
   </section>
 
+  <!-- ラボ版: 点火時期の補正（Android版ラボ IgnitionAdjustScreen.kt と同じ内容） -->
+  <section class="view learning" id="viewIgnition" hidden>
+    <p class="waiting" id="ignWaiting">ECUからのデータを待っています…</p>
+    <div id="ignMain" hidden>
+      <div class="learn-card">
+        <h2>補正の値</h2>
+        <p class="big" id="ignValue"></p>
+        <p id="ignMeaning"></p>
+        <p id="ignNow"></p>
+        <p class="learn-note">「1段0.5°・数字が小さいほど進角」はMEMS_Diagの記事だけが根拠で、まだ確かめていません。アクセルを踏んだ時だけ効く、とも書かれています。</p>
+      </div>
+      <div class="learn-card">
+        <h2>1段ずつ動かす</h2>
+        <p class="learn-warn" id="ignEngineNote" hidden>エンジンを止めて、キーをONにした状態でだけ使えます。</p>
+        <div class="row-buttons">
+          <button class="primary" id="btnIgnDown" disabled>−1段（進角側）</button>
+          <button class="primary" id="btnIgnUp" disabled>＋1段（遅角側）</button>
+        </div>
+        <p class="learn-note">動かせるのは 116〜140 の間だけです。端まで来ると、その向きのボタンは押せなくなります。</p>
+        <p class="learn-msg" id="ignMsg" hidden></p>
+      </div>
+      <div class="learn-card">
+        <button class="secondary wide" id="btnIgnReset" disabled>標準（128）に戻す</button>
+        <p class="learn-note">＋/−を1段ずつ自動で送り、補正の値が 128 になったら止めます。ECUが覚えた学習値（燃料トリムなど）は消しません。</p>
+      </div>
+      <div class="learn-card" id="ignRecord" hidden>
+        <h2>記録</h2>
+        <p id="ignBefore"></p>
+        <div id="ignHistory"></div>
+        <p class="learn-note">送った命令と返事は、診断ログにも残しています。</p>
+      </div>
+      <p class="learn-note" id="ignDemoNote" hidden>デモでは実車に命令を送らず、画面の流れだけ確認できます。</p>
+    </div>
+    <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+
   <!-- ログ一覧 -->
   <section class="view logs" id="viewLogs" hidden>
     <p class="note" data-i18n="logsNote"></p>
@@ -238,6 +276,34 @@
   </div>
 </dialog>
 
-<script src="app.js?v=20261222lab"></script>
+<!-- ラボ版: 位置の記録をまだ選んでいない時に、開いてすぐ1回だけ聞く -->
+<dialog id="posDialog">
+  <h3>走った位置をログに残しますか？</h3>
+  <p>残すと、解析ページの地図で走った場所を見られます。自宅の場所も残ります。残さなくても車速は出ます（車速にも位置情報の許可が必要です）。</p>
+  <div class="row-buttons">
+    <button class="secondary" id="posNo">残さない</button>
+    <button class="primary" id="posYes">残す</button>
+  </div>
+</dialog>
+
+<dialog id="ignDialog">
+  <h3 class="learn-bad">最終確認：点火時期の補正を動かします</h3>
+  <p><b>実行する前に、次のリスクを必ず読んでください。</b></p>
+  <ul class="learn-risks">
+    <li>エンジンを傷めるおそれがあります。点火を早めすぎると、ノッキング（燃え方が乱れてカリカリ鳴る現象）が起き、ピストンなどを傷めます。</li>
+    <li>安全な幅は車ごとに違います。ガソリンの種類、エンジンの状態、改造の有無で変わります。</li>
+    <li>元に戻せる保証はありません。「標準に戻す」は＋/−で128にそろえる方式です。バッテリーを外して戻るかは、まだ確かめていません。</li>
+    <li>この機能は試験中です。命令と数字の意味は海外の資料からの情報で、ミニ（MEMS 1.6）の実車では確かめていません。</li>
+    <li>動かした後は、カリカリ音がしないか注意して走り、異常があればすぐ「標準に戻す」を押してください。</li>
+  </ul>
+  <p><b>分からないことがあれば、実行せずにミニ専門店に相談してください。</b></p>
+  <label class="learn-check"><input type="checkbox" id="ignAgree"> 上のリスクを理解し、自分の責任で実行します</label>
+  <div class="row-buttons">
+    <button class="secondary" id="ignCancel">やめる</button>
+    <button class="danger" id="ignConfirm" disabled>1段動かす</button>
+  </div>
+</dialog>
+
+<script src="app.js?v=20261222lab4"></script>
 </body>
 </html>

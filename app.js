@@ -14,6 +14,8 @@ const CMD = {
   REQ_80: 0x80, REQ_7D: 0x7D, CLEAR_FAULTS: 0xCC,
   // ラボ版: 学習値の全初期化（MEMSFCRの Reset ECU と同じ）、ステップモーター位置の読み取り（librosco）
   RESET_ADAPTIVES: 0xFA, IAC_POSITION: 0xFB,
+  // ラボ版: 点火時期の補正を1段動かす（返事は「動かした後の値」1バイト）
+  IGN_UP: 0x93, IGN_DOWN: 0x94,
 };
 const FRAME80_SIZE = 28;
 const FRAME7D_SIZE = 32;
@@ -92,11 +94,13 @@ const I18N = {
     modeDetail: '詳細',
     modeCharts: 'グラフ',
     modeAnalog: 'アナログ',
+    modeDigital: 'デジタル',
     logList: 'ログ一覧',
     clearFaults: 'エラークリア',
     clearOk: 'エラーコードをクリアしました',
     clearNg: 'クリアに失敗しました',
     recording: '記録中: {0}',
+    posOk: '位置: 記録中',
     waiting: 'データ待機中…',
     disconnect: '切断',
     exitDemo: '終了',
@@ -183,11 +187,13 @@ const I18N = {
     modeDetail: 'Detailed',
     modeCharts: 'Charts',
     modeAnalog: 'Analog',
+    modeDigital: 'Digital',
     logList: 'Log List',
     clearFaults: 'Clear Errors',
     clearOk: 'Fault codes cleared',
     clearNg: 'Clear failed',
     recording: 'Recording: {0}',
+    posOk: 'Position: recording',
     waiting: 'Waiting for data…',
     disconnect: 'Disconnect',
     exitDemo: 'Exit',
@@ -763,7 +769,15 @@ async function pollLoop(my) {
   setState('connected');
   while (my === session) {
     while (commandQueue.length && my === session) {
-      const { cmd, label, resolve } = commandQueue.shift();
+      const { cmd, label, resolve, adjust, queuedAt } = commandQueue.shift();
+      if (adjust) {
+        // 点火時期の補正: 送る直前にもエンジン停止を確かめる。つなぎ直しで古くなった命令は送らない
+        const safe = lastData && lastData.rpm === 0 && performance.now() - queuedAt < 3000;
+        const r = safe && (await sendCommand(cmd)) ? await readExactly(1, ECHO_TIMEOUT_MS) : null;
+        log(`${r ? '✓' : '✗'} ${label}（${hex([cmd])}）→ ${r ? r[0] : safe ? '返事なし' : '送らなかった'}`);
+        resolve(r ? r[0] : null);
+        continue;
+      }
       // エラークリア・部品テストとも、エコーの後に1バイト返ってくる（MemsProtocol.kt と同じ）
       const ok = (await sendCommand(cmd)) && (await readExactly(1, ECHO_TIMEOUT_MS)) !== null;
       log(`${ok ? '✓' : '✗'} ${label}（${hex([cmd])}）`);
@@ -918,6 +932,15 @@ function queueCommand(cmd, label) {
   if (state === 'demo') { log(`（デモ）${label}`); return Promise.resolve(true); }
   if (state !== 'connected') return Promise.resolve(false);
   return new Promise((resolve) => { commandQueue.push({ cmd, label, resolve }); });
+}
+
+// 点火時期の補正を1段動かし、ECUが返した「動かした後の値」を返す（返事が無ければ null）
+let demoIgnOffset = 128;
+async function queueAdjust(cmd, label) {
+  if (state === 'demo') { await sleep(300); log(`（デモ）${label}`); demoIgnOffset += cmd === CMD.IGN_UP ? 1 : -1; return demoIgnOffset; }
+  if (state !== 'connected') return null;
+  const r = await new Promise((resolve) => { commandQueue.push({ cmd, label, resolve, adjust: true, queuedAt: performance.now() }); });
+  return typeof r === 'number' ? r : null;
 }
 
 // ---------- 画面を消さない（運転中に見るため） ----------
@@ -1090,8 +1113,8 @@ let gpsPos = null; // 今の位置 { lat, lon }
 let recordPosition = store('recordPosition') === '1';
 function currentSpeed() { return state === 'demo' ? demoSpeedKmh : gpsSpeedKmh; }
 function gpsWanted() {
-  // 位置の記録がオンなら、ログ記録中はどの画面でもGPSを使う
-  if (recordPosition && logger.cur && document.visibilityState === 'visible') return true;
+  // 車速は位置の記録のオン/オフに関係なく、ログ記録中はどの画面でも取る
+  if (logger.cur && document.visibilityState === 'visible') return true;
   return state !== 'demo' && isLive() && screen === 'live' && mode === 'analog'
     && (hudOn || slots.includes('speed')) && document.visibilityState === 'visible';
 }
@@ -1099,15 +1122,20 @@ function updateGps() {
   const want = gpsWanted() && !!navigator.geolocation;
   if (want && gpsWatch == null) {
     log('GPS開始');
+    let first = true;
     gpsWatch = navigator.geolocation.watchPosition((pos) => {
       const v = pos.coords.speed;
       gpsSpeedKmh = v == null || Number.isNaN(v) || v < 0 ? null : v * 3.6;
       gpsPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
       gpsLastFixAt = Date.now();
       gpsDenied = false;
+      if (first) { first = false; log(`GPS受信 誤差${Math.round(pos.coords.accuracy)}m 速度${v == null ? 'なし' : v.toFixed(1)}`); }
       render();
     }, (err) => {
-      if (err.code === 1) gpsDenied = true; // 許可されなかった
+      if (err.code === 1) {
+        gpsDenied = true; // 許可されなかった。後で許可された時にやり直せるよう、いったん手放す
+        if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+      }
       log(`GPSエラー: ${err.message} (code ${err.code})`);
       render();
     }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
@@ -1132,7 +1160,10 @@ function setRecordPosition(on) {
 }
 function onRecordPositionChange(on) {
   setRecordPosition(on);
-  if (!on) return;
+  if (on) askLocationPermission();
+}
+// 車速にも位置の記録にも使う許可。断られたら位置の記録はオフに戻す
+function askLocationPermission() {
   if (!navigator.geolocation) { setRecordPosition(false); return; }
   navigator.geolocation.getCurrentPosition(() => {}, (err) => {
     if (err.code !== 1) return; // 電波が無いだけならオンのまま
@@ -1386,7 +1417,7 @@ function setState(next, message) {
     resetGlitchFilter();
     lastData = null;
     history = [];
-    if (screen === 'live' || screen === 'actuator' || screen === 'learning') { backStack = []; showScreen('connect', false); }
+    if (screen === 'live' || screen === 'actuator' || screen === 'learning' || screen === 'ignition') { backStack = []; showScreen('connect', false); }
   }
   updateStateTexts();
   updateBar();
@@ -1403,10 +1434,11 @@ function updateStateTexts() {
 
 function showScreen(name, pushBack = true) {
   if (pushBack && screen !== name) backStack.push(screen);
+  if (name === 'ignition' && screen !== name) ignForget(); // 開くたびに最初から（Android版ラボと同じ）
   screen = name;
   const sections = {
     connect: 'viewConnect', live: 'viewLive', actuator: 'viewActuator', logs: 'viewLogs', logchart: 'viewLogChart',
-    learning: 'viewLearning', developer: 'viewDeveloper',
+    learning: 'viewLearning', ignition: 'viewIgnition', developer: 'viewDeveloper',
   };
   const analog = name === 'live' && mode === 'analog';
   const hud = analog && hudOn;
@@ -1432,7 +1464,7 @@ function showScreen(name, pushBack = true) {
 }
 function goBack() {
   let prev = backStack.pop() || 'connect';
-  if ((prev === 'live' || prev === 'actuator' || prev === 'learning') && !isLive()) prev = 'connect';
+  if ((prev === 'live' || prev === 'actuator' || prev === 'learning' || prev === 'ignition') && !isLive()) prev = 'connect';
   showScreen(prev, false);
 }
 function setMode(next) {
@@ -1462,7 +1494,7 @@ function updateBar() {
   } else {
     title.textContent = {
       connect: t('appTitle'), actuator: t('actuatorTitle'), logs: t('logsTitle'), logchart: logChart.name,
-      learning: 'ECUの学習状態', developer: '開発者モード（公開しない版）',
+      learning: 'ECUの学習状態', ignition: '点火時期の補正（試験中）', developer: '開発者モード（公開しない版）',
     }[screen];
   }
   $('btnMenu').hidden = screen !== 'live';
@@ -1877,6 +1909,7 @@ function render() {
   const d = lastData;
   updateActuatorAvailability(d);
   if (screen === 'learning') { renderLearning(d); return; }
+  if (screen === 'ignition') { renderIgnition(d); return; }
   if (screen === 'developer') { renderDeveloper(); return; }
   if (screen !== 'live') return;
 
@@ -1896,6 +1929,7 @@ function render() {
     return;
   }
 
+  updateRecordingLine();
   $('waiting').hidden = !!d;
   $('banner').hidden = !d;
   $('panelSimple').hidden = !d || mode !== 'simple';
@@ -1924,7 +1958,12 @@ function render() {
 function updateRecordingLine() {
   const line = $('recordingLine');
   line.hidden = !logger.cur;
-  if (logger.cur) line.textContent = t('recording', logger.cur.name);
+  if (!logger.cur) return;
+  let text = t('recording', logger.cur.name);
+  // GPSが取れていない時はその理由、位置を残している時はそのことを出す
+  const gps = !gpsPos ? t(gpsDenied ? 'hudGpsOff' : 'hudGpsSearching') : recordPosition ? t('posOk') : '';
+  if (gps) text += ` ／ ${gps}`;
+  if (line.textContent !== text) line.textContent = text;
 }
 let liveMsgTimer = null;
 function showLiveMessage(text) {
@@ -2219,6 +2258,8 @@ function wireUi() {
   for (const b of $('menu').querySelectorAll('[data-go]')) b.addEventListener('click', () => showScreen(b.dataset.go));
   for (const b of document.querySelectorAll('[data-back]')) b.addEventListener('click', goBack);
   $('btnAnalogBack').addEventListener('click', () => setMode('simple'));
+  // Android版ラボと同じ「デジタル」。アナログの上下スワイプで出る画面を直接開く
+  $('menuDigital').addEventListener('click', () => { setMode('analog'); enterHud(); });
   $('btnRev').addEventListener('click', () => { demoRevAt = performance.now(); });
   $('btnStyle').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2456,6 +2497,128 @@ $('resetAgree').addEventListener('change', () => { $('resetConfirm').disabled = 
 $('resetCancel').addEventListener('click', () => $('resetDialog').close());
 $('resetConfirm').addEventListener('click', runLearnReset);
 $('btnLearnReset').addEventListener('click', openResetDialog);
+
+// =====================================================================
+// ラボ版: 点火時期の補正（Android版ラボ IgnitionAdjustScreen.kt と同じ動き・文言・安全装置）
+//  エンジン停止中だけ・1回1段・範囲の外へは押せない・押した後は少し待つ・最初に警告
+// =====================================================================
+const IGN_MIN = 116;
+const IGN_MAX = 140;
+const IGN_STD = 128;
+const IGN_DEG_PER_STEP = 0.5;
+const IGN_COOLDOWN_MS = 1500;
+const IGN_RESET_STEP_MS = 400;
+const IGN_RESET_MAX_STEPS = 30;
+const ign = { value: null, running: false, agreed: false, outOfRange: false, message: null, before: null, history: [], pending: null };
+function ignTime() { return new Date().toTimeString().slice(0, 8); }
+function ignForget() { Object.assign(ign, { value: null, agreed: false, outOfRange: false, message: null, before: null, history: [], pending: null }); }
+function ignCanSend(d) {
+  return !!d && !ign.running && (state === 'demo' || (state === 'connected' && d.rpm === 0));
+}
+function renderIgnition(d) {
+  $('ignWaiting').hidden = !!d;
+  $('ignMain').hidden = !d;
+  if (!d) return;
+  const demo = state === 'demo';
+  const v = ign.value;
+  const can = ignCanSend(d);
+  $('ignValue').textContent = v == null ? 'まだ分かりません' : `${v}（標準 ${IGN_STD}）`;
+  $('ignValue').className = `big ${v == null ? '' : ign.outOfRange ? 'learn-bad' : v === IGN_STD ? 'learn-ok' : 'learn-warn'}`;
+  const deg = v == null ? 0 : (IGN_STD - v) * IGN_DEG_PER_STEP;
+  $('ignMeaning').textContent = v == null ? 'ECUは＋/−を押した時の返事で値を教えてくれます。押す前に読む方法は、まだ見つかっていません。'
+    : deg === 0 ? '補正なし（標準）' : `標準より ${Math.abs(deg).toFixed(1)}° ${deg > 0 ? '進角' : '遅角'}（推定）`;
+  $('ignNow').textContent = `エンジン: ${d.rpm === 0 ? '停止中' : `${d.rpm} rpm`} ／ 今の点火時期: ${d.ignition.toFixed(1)}° ／ データの補正欄(0x80の21番目): ${d.advanceOffset ?? '--'}`;
+  $('ignEngineNote').hidden = demo || d.rpm === 0;
+  $('btnIgnDown').disabled = !(can && !ign.outOfRange && (v == null || v > IGN_MIN));
+  $('btnIgnUp').disabled = !(can && !ign.outOfRange && (v == null || v < IGN_MAX));
+  $('btnIgnReset').disabled = !can;
+  $('btnIgnDown').textContent = ign.running ? '送信中…' : '−1段（進角側）';
+  $('btnIgnUp').textContent = ign.running ? '送信中…' : '＋1段（遅角側）';
+  $('btnIgnReset').textContent = ign.running ? '送信中…' : `標準（${IGN_STD}）に戻す`;
+  $('ignMsg').hidden = !ign.message;
+  $('ignMsg').textContent = ign.message || '';
+  $('ignRecord').hidden = !ign.before;
+  if (ign.before) {
+    $('ignBefore').textContent = `触る前（${ign.before.time}）: データの補正欄 ${ign.before.raw ?? '--'} ／ 点火時期 ${ign.before.deg.toFixed(1)}°`;
+    $('ignHistory').innerHTML = ign.history.map((x) => `<p class="learn-note">${esc(x)}</p>`).join('');
+  }
+  $('ignDemoNote').hidden = !demo;
+}
+function ignStart(d) {
+  if (!ign.before) ign.before = { time: ignTime(), raw: d.advanceOffset, deg: d.ignition };
+  ign.running = true;
+  ign.message = null;
+  render();
+}
+async function ignFinish() {
+  render();
+  await sleep(IGN_COOLDOWN_MS);
+  ign.running = false;
+  render();
+}
+async function ignSend(cmd) {
+  const d = lastData;
+  if (!ignCanSend(d)) return;
+  ignStart(d);
+  const prev = ign.value;
+  const step = cmd === CMD.IGN_UP ? 1 : -1;
+  const label = step > 0 ? '＋1段' : '−1段';
+  const reply = await queueAdjust(cmd, `点火補正 ${label}`);
+  if (reply == null) {
+    ign.message = 'ECUから返事がありませんでした。値は変わっていない可能性があります。';
+    ign.history.unshift(`${ignTime()} ${label} → 返事なし`);
+  } else {
+    ign.value = reply;
+    ign.outOfRange = reply < IGN_MIN || reply > IGN_MAX;
+    if (ign.outOfRange) ign.message = `想定の範囲（${IGN_MIN}〜${IGN_MAX}）の外の値が返りました。これ以上動かさず、「標準に戻す」を押してください。`;
+    else if (prev != null && reply !== prev + step) ign.message = `想定（${prev + step}）と違う値が返りました。動き方が資料と違う可能性があります。`;
+    ign.history.unshift(`${ignTime()} ${label} → ${reply}`);
+  }
+  await ignFinish();
+}
+// 標準(128)に戻す: ＋/−を1段ずつ自動で送り、返事が128になったら止める。値が分からない時は、まず＋1段で値を知る
+async function ignReset() {
+  const d = lastData;
+  if (!ignCanSend(d)) return;
+  ignStart(d);
+  let v = ign.value;
+  let steps = 0;
+  let problem = null;
+  while (v !== IGN_STD) {
+    if (steps >= IGN_RESET_MAX_STEPS) { problem = `${IGN_RESET_MAX_STEPS}段送っても標準に届きませんでした。`; break; }
+    const reply = await queueAdjust(v == null || v < IGN_STD ? CMD.IGN_UP : CMD.IGN_DOWN, '点火補正 標準に戻す');
+    steps++;
+    if (reply == null) { problem = '途中でECUから返事が無くなりました。'; break; }
+    if (reply < IGN_MIN || reply > IGN_MAX) { v = reply; problem = `想定の範囲（${IGN_MIN}〜${IGN_MAX}）の外の値（${reply}）が返りました。`; break; }
+    if (reply === v) { problem = `値が動かなくなりました（${reply}）。`; break; }
+    v = reply;
+    if (v !== IGN_STD) await sleep(IGN_RESET_STEP_MS);
+  }
+  ign.value = v;
+  ign.outOfRange = v != null && (v < IGN_MIN || v > IGN_MAX);
+  ign.message = problem ? `${problem} キーを一度OFFにしてから、もう一度試してください。` : null;
+  ign.history.unshift(`${ignTime()} 標準に戻す（${steps}段）→ ${v ?? '不明'}${problem ? '（途中で停止）' : ''}`);
+  await ignFinish();
+}
+function ignRequest(action) {
+  if (ign.agreed) { action(); return; }
+  ign.pending = action;
+  $('ignAgree').checked = false;
+  $('ignConfirm').disabled = true;
+  $('ignDialog').showModal();
+}
+$('btnIgnDown').addEventListener('click', () => ignRequest(() => ignSend(CMD.IGN_DOWN)));
+$('btnIgnUp').addEventListener('click', () => ignRequest(() => ignSend(CMD.IGN_UP)));
+$('btnIgnReset').addEventListener('click', () => ignRequest(ignReset));
+$('ignAgree').addEventListener('change', () => { $('ignConfirm').disabled = !$('ignAgree').checked; });
+$('ignCancel').addEventListener('click', () => { ign.pending = null; $('ignDialog').close(); });
+$('ignConfirm').addEventListener('click', () => {
+  $('ignDialog').close();
+  ign.agreed = true;
+  const action = ign.pending;
+  ign.pending = null;
+  if (action) action();
+});
 
 // =====================================================================
 // ラボ版: デジタル画面(HUD)（Android版ラボ HudScreen.kt と同じ配置・同じ色）
@@ -2697,6 +2860,9 @@ function wireLabSettings() {
   }
   $('optRecordPos').checked = recordPosition;
   $('optRecordPos').addEventListener('change', (e) => onRecordPositionChange(e.target.checked));
+  $('posYes').addEventListener('click', () => { $('posDialog').close(); onRecordPositionChange(true); });
+  $('posNo').addEventListener('click', () => { $('posDialog').close(); setRecordPosition(false); askLocationPermission(); });
+  if (store('recordPosition') == null) $('posDialog').showModal();
   $('optDev').checked = devEnabled;
   $('optDev').addEventListener('change', (e) => setDevEnabled(e.target.checked));
 }
