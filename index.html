@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#4a2a86">
 <title>ローバーミニ MEMS診断（ラボ版）</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261222lab5">
+<link rel="stylesheet" href="style.css?v=20261223lab6">
 </head>
 <body>
 
@@ -243,6 +243,11 @@
   <p class="note"><a href="test.html" data-i18n="testPage"></a></p>
 </details>
 
+<!-- ラボ版: ログ解析ページをこの画面の上に重ねて出す -->
+<div id="analyzerView" hidden>
+  <div class="analyzer-bar"><button id="analyzerClose" data-i18n="analyzeBack"></button></div>
+</div>
+
 <dialog id="infoDialog">
   <h3 id="infoTitle"></h3>
   <p id="infoDesc"></p>
@@ -304,6 +309,6 @@
   </div>
 </dialog>
 
-<script src="app.js?v=20261222lab5"></script>
+<script src="app.js?v=20261223lab6"></script>
 </body>
 </html>

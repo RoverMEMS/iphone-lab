@@ -164,7 +164,7 @@ const I18N = {
     hudGpsSearching: 'GPS受信待ち',
     hudWater: '水温',
     speedometer: 'スピードメーター',
-    analyze: '解析する',
+    analyze: '解析する', analyzeBack: '← ログ一覧に戻る',
     analyzeTooBig: 'ログが長すぎてそのまま渡せません。開いた解析ページの「CSVログを読み込む」から、このログを選んでください。',
     analyzeNoSupport: 'このブラウザではログを圧縮して渡せません。開いた解析ページの「CSVログを読み込む」から、このログを選んでください。',
   },
@@ -256,7 +256,7 @@ const I18N = {
     hudGpsSearching: 'GPS searching',
     hudWater: 'WATER',
     speedometer: 'Speedometer',
-    analyze: 'Analyze',
+    analyze: 'Analyze', analyzeBack: '← Back to logs',
     analyzeTooBig: 'This log is too long to pass directly. Please pick it with "Load a CSV log" on the analysis page.',
     analyzeNoSupport: 'This browser cannot compress the log to pass it. Please pick it with "Load a CSV log" on the analysis page.',
   },
@@ -3087,13 +3087,13 @@ function wireDeveloper() {
 // ラボ版: ログ一覧の「解析する」（Android版ラボ LogListScreen.kt と同じ形式）
 //  ログを圧縮して URL の # の後ろに入れ、ログ解析ページを開く:
 //  #log=<raw deflate を base64url(=なし)>&name=<ファイル名>
+//  Bluefyは新しいタブを開くとホーム(Google)が出て解析ページへ移れないので、
+//  タブは使わず、この画面の上に重ねて出す（車との接続も切れない）
 // =====================================================================
 const ANALYZER_URL = 'https://rovermems.github.io/RoverMEMS/lab/'; // 地図付きのラボ版ページ
 // これより長いと開けないブラウザがあるので、解析ページだけ開いて「読み込む」で選んでもらう
 const MAX_HASH_CHARS = 1500000;
 async function openInAnalyzer(meta) {
-  // 先に新しいタブを開いておく（圧縮を待ってから開くと、ポップアップとして止められるため）
-  const win = window.open('', '_blank');
   let url = ANALYZER_URL;
   let message = null;
   try {
@@ -3111,10 +3111,22 @@ async function openInAnalyzer(meta) {
     log(`解析ページへ渡せなかった: ${e.message}`);
     message = t('analyzeNoSupport');
   }
-  if (win) win.location.href = url;
-  else window.open(url, '_blank');
+  closeAnalyzer();
+  const frame = document.createElement('iframe');
+  frame.title = t('analyze');
+  frame.src = url;
+  $('analyzerView').append(frame);
+  $('analyzerView').hidden = false;
+  document.body.style.overflow = 'hidden'; // 後ろの画面が一緒に動かないように
   if (message) alert(message);
 }
+function closeAnalyzer() {
+  const frame = $('analyzerView').querySelector('iframe');
+  if (frame) frame.remove();
+  $('analyzerView').hidden = true;
+  document.body.style.overflow = '';
+}
+$('analyzerClose').addEventListener('click', closeAnalyzer);
 
 // ラボ版の追加分（下の方で const/let を宣言している）を読み込んでから始める
 init();
