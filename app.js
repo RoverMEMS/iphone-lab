@@ -59,7 +59,7 @@ const LOG_HEADER = '#time,engineSpeed,waterTemp,intakeAirTemp,throttleVoltage,'
   + 'lambdaFrequency,lambdaDutyCycle,lambdaStatus,longTermFuelTrim,shortTermFuelTrim,'
   + 'purgeDutyCycle,dtc2,dtc3,dtc4,idleHot,idleSpeedOffset,dtc0,dtc1,'
   // ラボ版の追加列（Android版ラボと同じ名前）
-  + 'crankshaftPos,ignitionAdvanceOffset,gpsSpeed,stepperLimit,iacPositionFb,gearSignal';
+  + 'crankshaftPos,ignitionAdvanceOffset,gpsSpeed,stepperLimit,iacPositionFb,gearSignal,gpsLat,gpsLon';
 const MAX_LOG_FILES = 50;
 const LOG_AUTO_STOP_AFTER_MS = 30000;
 const LOG_FLUSH_INTERVAL_MS = 3000;
@@ -1085,8 +1085,13 @@ let gpsWatch = null;
 let gpsSpeedKmh = null;
 let gpsLastFixAt = 0;
 let gpsDenied = false;
+let gpsPos = null; // 今の位置 { lat, lon }
+// 走った位置をログに残すか。自宅の場所も残るので初期値はオフ（Android版ラボと同じ）
+let recordPosition = store('recordPosition') === '1';
 function currentSpeed() { return state === 'demo' ? demoSpeedKmh : gpsSpeedKmh; }
 function gpsWanted() {
+  // 位置の記録がオンなら、ログ記録中はどの画面でもGPSを使う
+  if (recordPosition && logger.cur && document.visibilityState === 'visible') return true;
   return state !== 'demo' && isLive() && screen === 'live' && mode === 'analog'
     && (hudOn || slots.includes('speed')) && document.visibilityState === 'visible';
 }
@@ -1097,6 +1102,7 @@ function updateGps() {
     gpsWatch = navigator.geolocation.watchPosition((pos) => {
       const v = pos.coords.speed;
       gpsSpeedKmh = v == null || Number.isNaN(v) || v < 0 ? null : v * 3.6;
+      gpsPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
       gpsLastFixAt = Date.now();
       gpsDenied = false;
       render();
@@ -1109,13 +1115,31 @@ function updateGps() {
     navigator.geolocation.clearWatch(gpsWatch);
     gpsWatch = null;
     gpsSpeedKmh = null;
+    gpsPos = null;
     log('GPS停止');
   }
 }
 setInterval(() => {
-  if (gpsSpeedKmh != null && Date.now() - gpsLastFixAt > GPS_STALE_MS) { gpsSpeedKmh = null; render(); }
+  if ((gpsSpeedKmh != null || gpsPos) && Date.now() - gpsLastFixAt > GPS_STALE_MS) { gpsSpeedKmh = null; gpsPos = null; render(); }
 }, 1000);
 document.addEventListener('visibilitychange', () => updateGps());
+// 設定のチェック。オンにした時に位置情報の許可を求め、断られたらオフに戻す
+function setRecordPosition(on) {
+  recordPosition = on;
+  store('recordPosition', on ? '1' : '0');
+  $('optRecordPos').checked = on;
+  updateGps();
+}
+function onRecordPositionChange(on) {
+  setRecordPosition(on);
+  if (!on) return;
+  if (!navigator.geolocation) { setRecordPosition(false); return; }
+  navigator.geolocation.getCurrentPosition(() => {}, (err) => {
+    if (err.code !== 1) return; // 電波が無いだけならオンのまま
+    setRecordPosition(false);
+    alert('位置情報の許可が必要です');
+  }, { enableHighAccuracy: true, timeout: 20000 });
+}
 
 // =====================================================================
 // ログ記録（DataLogger.kt と同じCSV。iPhoneでは端末内のIndexedDBに保存）
@@ -1206,6 +1230,7 @@ function logSample(d) {
     logger.buf = [LOG_HEADER];
     log(`ログ記録開始 ${logger.cur.name}`);
     updateRecordingLine();
+    updateGps();
   }
   logger.lastSampleAt = Date.now();
   logger.buf.push([
@@ -1223,6 +1248,8 @@ function logSample(d) {
     d.stepperLimit ?? '', d.iacFb ?? '',
     // ギア信号(0x80 offset 11)。Android版ラボと同じ列
     d.gearSignal ?? '',
+    // 走った位置。設定がオフ・電波が無い間は空欄
+    recordPosition && gpsPos ? gpsPos.lat.toFixed(6) : '', recordPosition && gpsPos ? gpsPos.lon.toFixed(6) : '',
   ].join(','));
 }
 function flushLog() {
@@ -1250,6 +1277,7 @@ function stopLogging() {
   logger.writing = logger.writing.then(enforceRetention).catch(() => {});
   log(`ログ記録終了 ${name}`);
   updateRecordingLine();
+  updateGps();
 }
 setInterval(() => {
   if (!logger.cur) return;
@@ -2667,6 +2695,8 @@ function wireLabSettings() {
       });
     }
   }
+  $('optRecordPos').checked = recordPosition;
+  $('optRecordPos').addEventListener('change', (e) => onRecordPositionChange(e.target.checked));
   $('optDev').checked = devEnabled;
   $('optDev').addEventListener('change', (e) => setDevEnabled(e.target.checked));
 }
@@ -2892,7 +2922,7 @@ function wireDeveloper() {
 //  ログを圧縮して URL の # の後ろに入れ、ログ解析ページを開く:
 //  #log=<raw deflate を base64url(=なし)>&name=<ファイル名>
 // =====================================================================
-const ANALYZER_URL = 'https://rovermems.github.io/RoverMEMS/';
+const ANALYZER_URL = 'https://rovermems.github.io/RoverMEMS/lab/'; // 地図付きのラボ版ページ
 // これより長いと開けないブラウザがあるので、解析ページだけ開いて「読み込む」で選んでもらう
 const MAX_HASH_CHARS = 1500000;
 async function openInAnalyzer(meta) {
