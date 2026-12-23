@@ -99,7 +99,7 @@ const I18N = {
     clearFaults: 'エラークリア',
     clearOk: 'エラーコードをクリアしました',
     clearNg: 'クリアに失敗しました',
-    recording: '記録中: {0}',
+    recording: '記録中',
     posOk: '位置: 記録中',
     waiting: 'データ待機中…',
     disconnect: '切断',
@@ -192,7 +192,7 @@ const I18N = {
     clearFaults: 'Clear Errors',
     clearOk: 'Fault codes cleared',
     clearNg: 'Clear failed',
-    recording: 'Recording: {0}',
+    recording: 'Recording',
     posOk: 'Position: recording',
     waiting: 'Waiting for data…',
     disconnect: 'Disconnect',
@@ -1959,7 +1959,7 @@ function updateRecordingLine() {
   const line = $('recordingLine');
   line.hidden = !logger.cur;
   if (!logger.cur) return;
-  let text = t('recording', logger.cur.name);
+  let text = t('recording');
   // GPSが取れていない時はその理由、位置を残している時はそのことを出す
   const gps = !gpsPos ? t(gpsDenied ? 'hudGpsOff' : 'hudGpsSearching') : recordPosition ? t('posOk') : '';
   if (gps) text += ` ／ ${gps}`;
