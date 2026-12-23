@@ -1354,7 +1354,7 @@ let otherSide = (store('analogOther2') || '').split(',');
 if (otherSide.length !== 2 || !otherSide.every((s) => DIALS[s]) || otherSide[0] === otherSide[1] || otherSide.some((k) => slots.includes(k))) {
   otherSide = DIAL_ORDER.filter((k) => !slots.includes(k)).slice(0, 2);
 }
-// ラボ版: アナログ画面の左右反転（フロントガラスに映す用）。デジタル画面(HUD)の反転とは別に覚える
+// ラボ版: アナログ画面の上下反転（フロントガラスに映す用）。デジタル画面(HUD)の反転とは別に覚える
 let analogMirror = store('analogMirror') === '1';
 let hudOn = false; // デジタル画面(HUD)。アナログ画面の上下スワイプで出入りする（保存しない）
 let hudMirror = store('hudMirror') === '1';
@@ -1449,7 +1449,7 @@ function showScreen(name, pushBack = true) {
   document.body.classList.toggle('mode-hud', hud);
   $('viewAnalog').classList.toggle('mirror', analogMirror);
   $('btnMirror').classList.toggle('active', analogMirror);
-  $('hudCanvas').classList.toggle('mirror', hudMirror);
+  $('viewHud').classList.toggle('mirror', hudMirror);
   $('btnHudMirror').classList.toggle('active', hudMirror);
   if (analog && !hud) wakeControls();
   else $('styleMenu').hidden = true;
@@ -2673,7 +2673,7 @@ function wireHud() {
   $('btnHudMirror').addEventListener('click', () => {
     hudMirror = !hudMirror;
     store('hudMirror', hudMirror ? '1' : '0');
-    $('hudCanvas').classList.toggle('mirror', hudMirror);
+    $('viewHud').classList.toggle('mirror', hudMirror);
     $('btnHudMirror').classList.toggle('active', hudMirror);
     wakeHudControls();
   });

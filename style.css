@@ -285,9 +285,11 @@ button.danger:disabled { opacity: 0.4; }
 
 /* ---------- ラボ版: スピードメーターの数値窓（画像の窓より大きい黒い窓を上から重ねる） ---------- */
 .gauge .digital.cover { background: #0c0c0c; border-radius: 6px; }
-/* ---------- ラボ版: アナログ画面の左右反転（操作ボタンは読めるように反転しない） ---------- */
-.view.analog.mirror .dials, .view.analog.mirror .lamps { transform: scaleX(-1); }
-.view.analog.mirror .analog-top { transform: translateX(-50%) scaleX(-1); }
+/* ---------- ラボ版: アナログ画面の上下反転（ダッシュボードに置いたままガラスに映す用。操作ボタンは読めるように反転しない） ---------- */
+.view.analog.mirror .dials, .view.analog.mirror .lamps { transform: scaleY(-1); }
+.view.analog.mirror .analog-top, .view.hud.mirror .analog-top { transform: translateX(-50%) scaleY(-1); top: auto; bottom: calc(env(safe-area-inset-bottom) + 6px); }
+.view.analog.mirror .lamps { top: auto; bottom: calc(env(safe-area-inset-bottom) + 64px); }
+@media (orientation: landscape) { .view.analog.mirror .lamps { bottom: calc(env(safe-area-inset-bottom) + 10px); } }
 button.round.labeled { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
 button.round.labeled svg { width: 18px; height: 18px; margin: 0; }
 button.round.labeled small { font-size: 8px; font-weight: 700; }
@@ -301,7 +303,7 @@ body.mode-hud main { padding: 0; }
   overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none;
 }
 #hudCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-#hudCanvas.mirror { transform: scaleX(-1); }
+.view.hud.mirror #hudCanvas { transform: scaleY(-1); }
 .hud-ctrl { transition: opacity 0.4s; }
 .hud-ctrl.hide { opacity: 0; pointer-events: none; }
 /* ---------- ラボ版: 接続画面の設定欄 ---------- */
