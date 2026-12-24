@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#4a2a86">
 <title>ローバーミニ MEMS診断（ラボ版）</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261223lab8">
+<link rel="stylesheet" href="style.css?v=20261224lab9">
 </head>
 <body>
 
@@ -45,6 +45,7 @@
       <button class="primary" id="btnConnect"></button>
       <button class="secondary" id="btnDemo" data-i18n="startDemo"></button>
       <button class="secondary" id="btnOpenLogs" data-i18n="openLogs"></button>
+      <button class="secondary" id="btnOpenAbout" data-i18n="aboutTitle"></button>
     </div>
     <p class="note" id="supportNote"></p>
     <p class="note" data-i18n="demoNote"></p>
@@ -208,6 +209,13 @@
     <button class="primary wide" data-back data-i18n="back"></button>
   </section>
 
+  <!-- このアプリについて（別タブで開く。応援しても機能は変わらない） -->
+  <section class="view about" id="viewAbout" hidden>
+    <a class="link-button" href="https://www.youtube.com/playlist?list=PLGHA1nhvla5s" target="_blank" rel="noopener" data-i18n="aboutVideos"></a>
+    <a class="link-button" href="https://ko-fi.com/rovermems" target="_blank" rel="noopener" data-i18n="aboutSupport"></a>
+    <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+
   <!-- ログ一覧 -->
   <section class="view logs" id="viewLogs" hidden>
     <p class="note" data-i18n="logsNote"></p>
@@ -309,6 +317,6 @@
   </div>
 </dialog>
 
-<script src="app.js?v=20261223lab8"></script>
+<script src="app.js?v=20261224lab9"></script>
 </body>
 </html>

@@ -340,3 +340,7 @@ body.mode-hud main { padding: 0; }
 .analyzer-bar { background: var(--bar); padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left)); }
 .analyzer-bar button { background: transparent; color: var(--bar-text); padding: 8px 4px; }
 #analyzerView iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+
+/* ---------- このアプリについて ---------- */
+.about { display: flex; flex-direction: column; gap: 12px; max-width: 520px; padding-top: 24px; }
+.link-button { display: block; text-align: center; text-decoration: none; font-weight: 600; border-radius: 10px; padding: 14px 16px; color: var(--accent); border: 1px solid var(--accent); }

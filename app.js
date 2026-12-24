@@ -84,6 +84,9 @@ const I18N = {
     reconnect: 'もう一度つなぐ',
     startDemo: 'デモモードで開始',
     openLogs: '保存したログを見る',
+    aboutTitle: 'このアプリについて',
+    aboutVideos: '使い方動画（YouTube）',
+    aboutSupport: '開発を応援する（Ko-fi）',
     version: 'バージョン {0}（ベータ）',
     demoNote: 'デモモード: 実車やケーブルが無くても、サンプルデータでアプリの画面をお試しいただけます。',
     noBluetooth: 'このブラウザはBluetoothに対応していません。iPhoneでは「Bluefy」、AndroidではChromeで開いてください。デモモードと保存したログはこのままお試しいただけます。',
@@ -177,6 +180,9 @@ const I18N = {
     reconnect: 'Reconnect',
     startDemo: 'Start Demo Mode',
     openLogs: 'View Saved Logs',
+    aboutTitle: 'About This App',
+    aboutVideos: 'How-to Videos (YouTube)',
+    aboutSupport: 'Support Development (Ko-fi)',
     version: 'Version {0} (beta)',
     demoNote: 'Demo Mode: Try the app\'s screens with sample data, even without a real car or cable.',
     noBluetooth: 'This browser doesn\'t support Bluetooth. On iPhone, open this page in "Bluefy"; on Android, use Chrome. Demo Mode and saved logs still work here.',
@@ -1437,7 +1443,7 @@ function showScreen(name, pushBack = true) {
   if (name === 'ignition' && screen !== name) ignForget(); // 開くたびに最初から（Android版ラボと同じ）
   screen = name;
   const sections = {
-    connect: 'viewConnect', live: 'viewLive', actuator: 'viewActuator', logs: 'viewLogs', logchart: 'viewLogChart',
+    connect: 'viewConnect', live: 'viewLive', actuator: 'viewActuator', logs: 'viewLogs', logchart: 'viewLogChart', about: 'viewAbout',
     learning: 'viewLearning', ignition: 'viewIgnition', developer: 'viewDeveloper',
   };
   const analog = name === 'live' && mode === 'analog';
@@ -1493,7 +1499,7 @@ function updateBar() {
     title.className = `title badge ${cls}`;
   } else {
     title.textContent = {
-      connect: t('appTitle'), actuator: t('actuatorTitle'), logs: t('logsTitle'), logchart: logChart.name,
+      connect: t('appTitle'), actuator: t('actuatorTitle'), logs: t('logsTitle'), logchart: logChart.name, about: t('aboutTitle'),
       learning: 'ECUの学習状態', ignition: '点火時期の補正（試験中）', developer: '開発者モード（公開しない版）',
     }[screen];
   }
@@ -2248,6 +2254,7 @@ function wireUi() {
   $('btnReconnect').addEventListener('click', () => { if (device) runBle(); });
   $('btnDemo').addEventListener('click', startDemo);
   $('btnOpenLogs').addEventListener('click', () => showScreen('logs'));
+  $('btnOpenAbout').addEventListener('click', () => showScreen('about'));
   $('btnStop').addEventListener('click', () => { log('切断ボタン'); stopAll(); });
   $('btnLang').addEventListener('click', toggleLanguage);
   $('btnNight').addEventListener('click', toggleNight);
