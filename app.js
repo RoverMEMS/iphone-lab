@@ -165,6 +165,11 @@ const I18N = {
     hudNoErrors: 'センサーエラーなし',
     hudGpsOff: '位置情報の許可なし',
     hudGpsSearching: 'GPS受信待ち',
+    gpsHelpTitle: '車速が出ません',
+    gpsHelpDenied: 'このページで位置情報が許可されていません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」→「Bluefy」を「このアプリの使用中」にしてください。もうなっている時は、このページを読み込み直してつなぎ直し、確認が出たら「許可」を押してください。',
+    gpsHelpWaiting: '位置情報が届いていません。位置情報の確認が出たら「許可」を押してください。屋根のある駐車場やトンネルでは届かないことがあります。届けば自動で車速が出ます。',
+    gpsRetry: 'もう一度試す',
+    gpsClose: '閉じる',
     hudWater: '水温',
     speedometer: 'スピードメーター',
     analyze: '解析する', analyzeBack: '← ログ一覧に戻る',
@@ -260,6 +265,11 @@ const I18N = {
     hudNoErrors: 'No sensor errors',
     hudGpsOff: 'GPS permission off',
     hudGpsSearching: 'GPS searching',
+    gpsHelpTitle: 'No speed reading',
+    gpsHelpDenied: 'Location is not allowed for this page. In iPhone Settings, open Privacy & Security > Location Services > Bluefy and choose "While Using the App". If it is already set, reload this page, reconnect, and tap "Allow" when asked.',
+    gpsHelpWaiting: 'No location received yet. If you are asked about location, tap "Allow". It may not work in covered parking or tunnels. Speed appears automatically once location is received.',
+    gpsRetry: 'Try again',
+    gpsClose: 'Close',
     hudWater: 'WATER',
     speedometer: 'Speedometer',
     analyze: 'Analyze', analyzeBack: '← Back to logs',
@@ -1106,7 +1116,9 @@ function startDemo() {
 
 // =====================================================================
 // ラボ版: スマホのGPSで車速を取る（Android版ラボ GpsSpeed.kt と同じ考え方）
-//  - スピードメーターかデジタル画面(HUD)が出ている時だけGPSを使う（デモ中は使わない）
+//  - 実車につないでいる間はどの画面でもGPSを使う（デモ中は使わない）。位置情報の確認が走り出す前に出るよう、
+//    ログ記録の開始を待たず、機器を選んでつなぎ始めた時から使う（12-24: 28分間一度も届かなかったため）
+//  - 届かない時は自動でやり直し、一度も届かなければ理由をポップアップで出す
 //  - アプリが裏に回っている間は止める。6秒更新が無ければ速度を消す（古い値を出し続けない）
 // =====================================================================
 const GPS_STALE_MS = 6000;
@@ -1119,40 +1131,97 @@ let gpsPos = null; // 今の位置 { lat, lon }
 let recordPosition = store('recordPosition') === '1';
 function currentSpeed() { return state === 'demo' ? demoSpeedKmh : gpsSpeedKmh; }
 function gpsWanted() {
-  // 車速は位置の記録のオン/オフに関係なく、ログ記録中はどの画面でも取る
-  if (logger.cur && document.visibilityState === 'visible') return true;
-  return state !== 'demo' && isLive() && screen === 'live' && mode === 'analog'
-    && (hudOn || slots.includes('speed')) && document.visibilityState === 'visible';
+  // 車速は位置の記録のオン/オフに関係なく取る
+  return (!!logger.cur || (state !== 'demo' && isLive())) && document.visibilityState === 'visible';
+}
+const GPS_RETRY_MS = [10000, 20000, 30000, 60000]; // 届かない時にやり直すまでの時間（だんだん延ばす）
+const GPS_HELP_MS = 25000; // つないでから一度も届かない時に知らせるまでの時間
+let gpsStartedAt = 0; // 今の受け取りを始めた時刻
+let gpsRetries = 0;
+let gpsTrip = null; // 今回の接続 { startedAt, gotFix, helped }
+// GPSの様子は、ページを閉じても後から原因を調べられるよう端末内にも残す（場所は書かない）
+let gpsNotes = (store('gpsNotes') || '').split('\n').filter(Boolean);
+if (gpsNotes.length) logLines.push('--- 前回までのGPSの様子 ---', ...gpsNotes, '---');
+function gpsLog(msg) {
+  log(msg);
+  gpsNotes.push(`${new Date().toLocaleString('ja-JP')} ${msg}`);
+  gpsNotes = gpsNotes.slice(-60);
+  store('gpsNotes', gpsNotes.join('\n'));
+}
+function startGpsWatch() {
+  let first = true;
+  gpsStartedAt = Date.now();
+  const id = navigator.geolocation.watchPosition((pos) => {
+    const v = pos.coords.speed;
+    gpsSpeedKmh = v == null || Number.isNaN(v) || v < 0 ? null : v * 3.6;
+    gpsPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+    gpsLastFixAt = Date.now();
+    gpsDenied = false;
+    gpsRetries = 0;
+    if (gpsTrip) gpsTrip.gotFix = true;
+    if ($('gpsDialog').open) $('gpsDialog').close();
+    if (first) { first = false; gpsLog(`GPS受信 誤差${Math.round(pos.coords.accuracy)}m 速度${v == null ? 'なし' : 'あり'}`); }
+    render();
+  }, (err) => {
+    gpsLog(`GPSエラー: ${err.message} (code ${err.code})`);
+    if (err.code === 1) {
+      gpsDenied = true; // 許可されなかった。後で許可された時にやり直せるよう、いったん手放す
+      if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+      showGpsHelp();
+    }
+    render();
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  gpsWatch = id;
 }
 function updateGps() {
   const want = gpsWanted() && !!navigator.geolocation;
   if (want && gpsWatch == null) {
-    log('GPS開始');
-    let first = true;
-    gpsWatch = navigator.geolocation.watchPosition((pos) => {
-      const v = pos.coords.speed;
-      gpsSpeedKmh = v == null || Number.isNaN(v) || v < 0 ? null : v * 3.6;
-      gpsPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-      gpsLastFixAt = Date.now();
+    if (gpsDenied) return; // 断られた後は、つなぎ直すか「もう一度試す」を押すまで聞き直さない
+    if (!gpsTrip) gpsTrip = { startedAt: Date.now(), gotFix: false, helped: false };
+    gpsLog('GPS開始');
+    gpsRetries = 0;
+    startGpsWatch();
+  } else if (!want) {
+    if (gpsWatch != null) {
+      navigator.geolocation.clearWatch(gpsWatch);
+      gpsWatch = null;
+      gpsSpeedKmh = null;
+      gpsPos = null;
+      gpsLog('GPS停止');
+    }
+    if (!isLive() || state === 'demo') { // 切断した。次の接続では最初からやり直す
+      gpsTrip = null;
       gpsDenied = false;
-      if (first) { first = false; log(`GPS受信 誤差${Math.round(pos.coords.accuracy)}m 速度${v == null ? 'なし' : v.toFixed(1)}`); }
-      render();
-    }, (err) => {
-      if (err.code === 1) {
-        gpsDenied = true; // 許可されなかった。後で許可された時にやり直せるよう、いったん手放す
-        if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
-      }
-      log(`GPSエラー: ${err.message} (code ${err.code})`);
-      render();
-    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
-  } else if (!want && gpsWatch != null) {
-    navigator.geolocation.clearWatch(gpsWatch);
-    gpsWatch = null;
-    gpsSpeedKmh = null;
-    gpsPos = null;
-    log('GPS停止');
+      if ($('gpsDialog').open) $('gpsDialog').close();
+    }
   }
 }
+function retryGps(reason) {
+  gpsLog(reason);
+  gpsDenied = false;
+  if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+  if (gpsWanted() && navigator.geolocation) startGpsWatch();
+}
+// 車速が出ない理由を知らせる（1回の接続につき1回だけ。一度でも届いた後は出さない）
+function showGpsHelp() {
+  if (!gpsTrip || gpsTrip.helped || gpsTrip.gotFix || document.querySelector('dialog[open]')) return;
+  gpsTrip.helped = true;
+  $('gpsHelpTitle').textContent = t('gpsHelpTitle');
+  $('gpsHelpText').textContent = t(gpsDenied ? 'gpsHelpDenied' : 'gpsHelpWaiting');
+  $('gpsRetry').textContent = t('gpsRetry');
+  $('gpsClose').textContent = t('gpsClose');
+  $('gpsDialog').showModal();
+}
+function checkGps() {
+  if (!gpsTrip || !gpsWanted()) return;
+  const now = Date.now();
+  if (gpsWatch != null && now - Math.max(gpsStartedAt, gpsLastFixAt) > GPS_RETRY_MS[Math.min(gpsRetries, GPS_RETRY_MS.length - 1)]) {
+    gpsRetries++;
+    retryGps(`GPSが届かないのでやり直し(${gpsRetries}回目)`);
+  }
+  if (gpsDenied || now - gpsTrip.startedAt > GPS_HELP_MS) showGpsHelp();
+}
+setInterval(checkGps, 1000);
 setInterval(() => {
   if ((gpsSpeedKmh != null || gpsPos) && Date.now() - gpsLastFixAt > GPS_STALE_MS) { gpsSpeedKmh = null; gpsPos = null; render(); }
 }, 1000);
@@ -1425,6 +1494,7 @@ function setState(next, message) {
     history = [];
     if (screen === 'live' || screen === 'actuator' || screen === 'learning' || screen === 'ignition') { backStack = []; showScreen('connect', false); }
   }
+  updateGps();
   updateStateTexts();
   updateBar();
   render();
@@ -2867,6 +2937,8 @@ function wireLabSettings() {
   }
   $('optRecordPos').checked = recordPosition;
   $('optRecordPos').addEventListener('change', (e) => onRecordPositionChange(e.target.checked));
+  $('gpsRetry').addEventListener('click', () => { $('gpsDialog').close(); retryGps('GPSを手動でやり直し'); });
+  $('gpsClose').addEventListener('click', () => $('gpsDialog').close());
   $('posYes').addEventListener('click', () => { $('posDialog').close(); onRecordPositionChange(true); });
   $('posNo').addEventListener('click', () => { $('posDialog').close(); setRecordPosition(false); askLocationPermission(); });
   if (store('recordPosition') == null) $('posDialog').showModal();
