@@ -167,7 +167,7 @@ const I18N = {
     hudGpsSearching: 'GPS受信待ち',
     gpsHelpTitle: '車速が出ません',
     gpsHelpDenied: 'このページで位置情報が許可されていません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」→「Bluefy」を「このアプリの使用中」にしてください。もうなっている時は、このページを読み込み直してつなぎ直し、確認が出たら「許可」を押してください。',
-    gpsHelpWaiting: '位置情報が届いていません。位置情報の確認が出たら「許可」を押してください。屋根のある駐車場やトンネルでは届かないことがあります。届けば自動で車速が出ます。',
+    gpsHelpWaiting: '位置情報が届いていません。屋根のある駐車場やトンネルでは届かないことがあり、届けば自動で車速が出ます。外でも出ない時は、Bluefyを終了して開き直し、つなぐ前に出る位置情報の確認で「許可」を押してください。',
     gpsRetry: 'もう一度試す',
     gpsClose: '閉じる',
     hudWater: '水温',
@@ -267,7 +267,7 @@ const I18N = {
     hudGpsSearching: 'GPS searching',
     gpsHelpTitle: 'No speed reading',
     gpsHelpDenied: 'Location is not allowed for this page. In iPhone Settings, open Privacy & Security > Location Services > Bluefy and choose "While Using the App". If it is already set, reload this page, reconnect, and tap "Allow" when asked.',
-    gpsHelpWaiting: 'No location received yet. If you are asked about location, tap "Allow". It may not work in covered parking or tunnels. Speed appears automatically once location is received.',
+    gpsHelpWaiting: 'No location received yet. It may not work in covered parking or tunnels; speed appears automatically once location is received. If it fails outdoors, close and reopen Bluefy, then tap "Allow" on the location prompt before connecting.',
     gpsRetry: 'Try again',
     gpsClose: 'Close',
     hudWater: 'WATER',
@@ -1245,6 +1245,15 @@ function askLocationPermission() {
     setRecordPosition(false);
     alert('位置情報の許可が必要です');
   }, { enableHighAccuracy: true, timeout: 20000 });
+}
+
+// 開いた時、Bluetoothにつなぐ前に位置情報の許可を取っておく。Bluefyでは、つなぐ操作の後だと確認が画面に出ず、
+// 許可待ちのまま止まる（12-25 カイさんのiPhoneで確認）。断られた時は、つないだ後のポップアップで知らせる
+function askLocationOnOpen() {
+  if (!navigator.geolocation || isLive()) return;
+  gpsLog('開いた時の位置情報の確認');
+  navigator.geolocation.getCurrentPosition(() => gpsLog('位置情報: 許可あり'),
+    (err) => gpsLog(`位置情報: ${err.message} (code ${err.code})`), { enableHighAccuracy: true, timeout: 20000 });
 }
 
 // =====================================================================
@@ -2941,7 +2950,8 @@ function wireLabSettings() {
   $('gpsClose').addEventListener('click', () => $('gpsDialog').close());
   $('posYes').addEventListener('click', () => { $('posDialog').close(); onRecordPositionChange(true); });
   $('posNo').addEventListener('click', () => { $('posDialog').close(); setRecordPosition(false); askLocationPermission(); });
-  if (store('recordPosition') == null) $('posDialog').showModal();
+  if (store('recordPosition') == null) $('posDialog').showModal(); // 答えた後に許可を求める
+  else setTimeout(askLocationOnOpen, 500);
   $('optDev').checked = devEnabled;
   $('optDev').addEventListener('change', (e) => setDevEnabled(e.target.checked));
 }
