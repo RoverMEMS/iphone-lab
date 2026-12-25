@@ -401,14 +401,14 @@ const DIALS = {
       [100, 0.4487], [120, 0.5545], [140, 0.6577], [160, 0.7584], [180, 0.8579], [200, 0.9542]],
     // 画像の窓より大きい黒い窓を上から重ねて、文字をタコメーター以上の大きさにする（11-21）
     box: { top: 0.735, h: 0.095, w: 0.36, cover: true },
-    // 目盛りが他のメーターより内側なので針を短くする
-    needleScale: 0.93,
+    // 目盛りを外側へ広げた文字盤(12-25)に合わせて針を伸ばす
+    needleScale: 1.08,
   },
 };
 // ラボ版のスマホの初期配置は 左=スピードメーター、右=タコメーター（Android版ラボ phone_lab2 と同じ）
 const DIAL_ORDER = ['speed', 'rpm', 'coolant', 'battery', 'map'];
 // 文字盤の画像。ブラックは同じ名前に _black を付けたもの（Android版 skinnedFaceRes と同じ）
-function faceSrc(key) { return `img/${key}${faceSkin === 'black' ? '_black' : ''}.webp`; }
+function faceSrc(key) { return `img/${key}${faceSkin === 'black' ? '_black' : ''}.webp?v=20261225`; }
 function needleSrc() { return faceSkin === 'black' ? 'img/needle_black.webp' : 'img/needle.webp'; }
 const DIAL_START_DEG = 150;
 const DIAL_SWEEP_DEG = 240;
