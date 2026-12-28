@@ -68,6 +68,9 @@ main { padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-are
 .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
 .note .ng { color: var(--ng); font-weight: 600; }
 
+#contactBox { margin-bottom: 16px; }
+#contactBox .note { margin-top: 6px; }
+
 /* ---------- 接続後の画面 ---------- */
 .banner { border-radius: 10px; padding: 4px 12px; text-align: center; font-weight: 700; font-size: 14px; color: #fff; background: var(--ok); }
 .banner.ng { background: var(--ng); }

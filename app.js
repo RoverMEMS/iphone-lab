@@ -87,6 +87,8 @@ const I18N = {
     aboutTitle: 'このアプリについて',
     aboutVideos: '使い方動画（YouTube）',
     aboutSupport: '開発を応援する（Ko-fi）',
+    contactButton: 'つながらない時の連絡',
+    contactNote: 'フォームが開き、接続の記録が入ります。入っていない時は貼り付けてください（コピー済み）。',
     version: 'バージョン {0}（ベータ）',
     demoNote: 'デモモード: 実車やケーブルが無くても、サンプルデータでアプリの画面をお試しいただけます。',
     noBluetooth: 'このブラウザはBluetoothに対応していません。iPhoneでは「Bluefy」、AndroidではChromeで開いてください。デモモードと保存したログはこのままお試しいただけます。',
@@ -188,6 +190,8 @@ const I18N = {
     aboutTitle: 'About This App',
     aboutVideos: 'How-to Videos (YouTube)',
     aboutSupport: 'Support Development (Ko-fi)',
+    contactButton: 'Contact Us About Connection Problems',
+    contactNote: 'Opens a form with the connection record filled in. If it is empty, just paste (already copied).',
     version: 'Version {0} (beta)',
     demoNote: 'Demo Mode: Try the app\'s screens with sample data, even without a real car or cable.',
     noBluetooth: 'This browser doesn\'t support Bluetooth. On iPhone, open this page in "Bluefy"; on Android, use Chrome. Demo Mode and saved logs still work here.',
@@ -524,9 +528,15 @@ function withTimeout(promise, ms, message) {
 const t0 = performance.now();
 const logLines = [];
 let rawLogging = false;
-function log(msg) {
+// 「つながらない時の連絡」でフォームに入れる分。GPSなど接続以外の記録は入れない
+const contactLines = [];
+function log(msg, forContact = true) {
   const line = `${((performance.now() - t0) / 1000).toFixed(3).padStart(8, ' ')}  ${msg}`;
   logLines.push(line);
+  if (forContact) {
+    contactLines.push(line.trim());
+    if (contactLines.length > 300) contactLines.shift();
+  }
   if (logLines.length > 3000) logLines.splice(0, 1000);
   const el = $('log');
   if ($('diag').open) {
@@ -534,6 +544,36 @@ function log(msg) {
     if (el.textContent.length > 80000) el.textContent = logLines.slice(-500).join('\n') + '\n';
     el.scrollTop = el.scrollHeight;
   }
+}
+
+// ---------- つながらない時の連絡（Android版 ContactForm.kt と同じ） ----------
+// フォームを開いて接続の記録を最初から入れておく。ここからは送信しない（利用者が見て送信する）。
+// 質問の番号（entry.…）はフォームの質問を消して作り直すと変わるので、その時はここも直す
+const CONTACT_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSe1ySVCckyfkSu2iNedxQOzoo6MeHNciLIBuoLQF-nmCm5rCQ/viewform';
+const CONTACT_MAX_URL = 7000; // 7,500字までは確認済み、約8,800字でエラー（2026-12-28）
+function contactHead() {
+  return `RoverMEMS iPhone ${APP_VERSION} / ${new Date().toLocaleString('ja-JP')}\n${navigator.userAgent}`;
+}
+function contactUrl() {
+  // iPhoneの機種はここからは分からないので、フォームで本人に書いてもらう
+  const url = `${CONTACT_FORM}?usp=pp_url&entry.1822028078=${encodeURIComponent(contactHead())}`;
+  // 新しい行から順に、入るだけ入れる
+  let room = CONTACT_MAX_URL - url.length;
+  const kept = [];
+  for (let i = contactLines.length - 1; i >= 0; i--) {
+    const enc = encodeURIComponent(`\n${contactLines[i]}`);
+    if (enc.length > room) break;
+    room -= enc.length;
+    kept.unshift(enc);
+  }
+  return url + kept.join('');
+}
+// リンクのまま開く（ボタンから開くとブラウザに止められることがあるため、押した時に行き先だけ入れる）
+function openContactForm(e) {
+  e.currentTarget.href = contactUrl();
+  try {
+    navigator.clipboard.writeText(`${contactHead()}\n${contactLines.join('\n')}`).catch(() => {});
+  } catch (err) { /* コピーできなくてもフォームは開く */ }
 }
 
 // =====================================================================
@@ -1143,7 +1183,7 @@ let gpsTrip = null; // 今回の接続 { startedAt, gotFix, helped }
 let gpsNotes = (store('gpsNotes') || '').split('\n').filter(Boolean);
 if (gpsNotes.length) logLines.push('--- 前回までのGPSの様子 ---', ...gpsNotes, '---');
 function gpsLog(msg) {
-  log(msg);
+  log(msg, false);
   gpsNotes.push(`${new Date().toLocaleString('ja-JP')} ${msg}`);
   gpsNotes = gpsNotes.slice(-60);
   store('gpsNotes', gpsNotes.join('\n'));
@@ -1511,6 +1551,7 @@ function setState(next, message) {
 function updateStateTexts() {
   $('connectMsg').hidden = !stateMessage;
   $('connectMsg').textContent = stateMessage ? t(...stateMessage) : '';
+  $('contactBox').hidden = !(state === 'error' && stateMessage);
   $('btnReconnect').hidden = !(state === 'error' && device);
   $('btnConnect').textContent = state === 'error' && device ? t('chooseOther') : t('connectBt');
   $('btnStop').textContent = state === 'demo' ? t('exitDemo') : t('disconnect');
@@ -2334,6 +2375,7 @@ function wireUi() {
   $('btnDemo').addEventListener('click', startDemo);
   $('btnOpenLogs').addEventListener('click', () => showScreen('logs'));
   $('btnOpenAbout').addEventListener('click', () => showScreen('about'));
+  for (const a of document.querySelectorAll('[data-contact]')) a.addEventListener('click', openContactForm);
   $('btnStop').addEventListener('click', () => { log('切断ボタン'); stopAll(); });
   $('btnLang').addEventListener('click', toggleLanguage);
   $('btnNight').addEventListener('click', toggleNight);
@@ -2416,7 +2458,7 @@ function wireUi() {
     }
     setTimeout(() => { btn.textContent = t('copyLog'); }, 2500);
   });
-  $('btnClearLog').addEventListener('click', () => { logLines.length = 0; $('log').textContent = ''; });
+  $('btnClearLog').addEventListener('click', () => { logLines.length = 0; contactLines.length = 0; $('log').textContent = ''; });
   window.addEventListener('resize', () => render());
 }
 

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#4a2a86">
 <title>ローバーミニ MEMS診断（ラボ版）</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261225lab12">
+<link rel="stylesheet" href="style.css?v=20261228lab13">
 </head>
 <body>
 
@@ -40,6 +40,10 @@
   <section class="view connect" id="viewConnect">
     <p class="lead" data-i18n="lead"></p>
     <p class="msg" id="connectMsg" hidden></p>
+    <div id="contactBox" hidden>
+      <a class="link-button" data-contact href="#" target="_blank" rel="noopener" data-i18n="contactButton"></a>
+      <p class="note" data-i18n="contactNote"></p>
+    </div>
     <div class="buttons">
       <button class="primary" id="btnReconnect" data-i18n="reconnect" hidden></button>
       <button class="primary" id="btnConnect"></button>
@@ -212,6 +216,7 @@
   <!-- このアプリについて（別タブで開く。応援しても機能は変わらない） -->
   <section class="view about" id="viewAbout" hidden>
     <a class="link-button" href="https://www.youtube.com/playlist?list=PLGHA1nhvla5s" target="_blank" rel="noopener" data-i18n="aboutVideos"></a>
+    <a class="link-button" data-contact href="#" target="_blank" rel="noopener" data-i18n="contactButton"></a>
     <a class="link-button" href="https://ko-fi.com/rovermems" target="_blank" rel="noopener" data-i18n="aboutSupport"></a>
     <button class="primary wide" data-back data-i18n="back"></button>
   </section>
@@ -326,6 +331,6 @@
   </div>
 </dialog>
 
-<script src="app.js?v=20261225lab12"></script>
+<script src="app.js?v=20261228lab13"></script>
 </body>
 </html>
