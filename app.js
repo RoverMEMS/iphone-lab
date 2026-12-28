@@ -41,6 +41,8 @@ const CONNECT_RETRY_DELAY_MS = 1000;
 // セル中にATOM LiteのACC電源が落ちて切れる → 最長60秒、1.5秒おきにつなぎ直す
 const AUTO_RECONNECT_WINDOW_MS = 60000;
 const AUTO_RECONNECT_INTERVAL_MS = 1500;
+// 切断がこの時間続いたら、画面つけっぱなしを解除する（この後、iPhone本体の自動ロックの時間で消える。Android版と同じ）
+const NO_SIGNAL_SCREEN_OFF_MS = 10000;
 const POLL_FAILS_BEFORE_RECONNECT = 3;
 // 0x7D（ラムダ・燃料トリム等）は2回に1回だけ取り、メーターに使う0x80の更新を速くする
 // （iPhone実車で両方毎回だと毎秒2.3回だった）
@@ -401,8 +403,7 @@ const DIALS = {
     label: { ja: 'スピードメーター', en: 'Speedometer' },
     min: 0, max: 200, value: (d) => currentSpeed() ?? 0,
     text: (d) => { const v = currentSpeed(); return v == null ? '-- km/h' : `${Math.round(v)} km/h`; },
-    scale: [[0, -0.0554], [10, -0.0188], [20, 0.0180], [40, 0.1260], [60, 0.2338], [80, 0.3415],
-      [100, 0.4487], [120, 0.5545], [140, 0.6577], [160, 0.7584], [180, 0.8579], [200, 0.9542]],
+    scale: [[0, -0.07292], [200, 0.96875]], // 等間隔: 20km/hごとに25度、110km/hが真上
     // 画像の窓より大きい黒い窓を上から重ねて、文字をタコメーター以上の大きさにする（11-21）
     box: { top: 0.735, h: 0.095, w: 0.36, cover: true },
     // 目盛りを外側へ広げた文字盤(12-25)に合わせて針を伸ばす
@@ -412,7 +413,7 @@ const DIALS = {
 // ラボ版のスマホの初期配置は 左=スピードメーター、右=タコメーター（Android版ラボ phone_lab2 と同じ）
 const DIAL_ORDER = ['speed', 'rpm', 'coolant', 'battery', 'map'];
 // 文字盤の画像。ブラックは同じ名前に _black を付けたもの（Android版 skinnedFaceRes と同じ）
-function faceSrc(key) { return `img/${key}${faceSkin === 'black' ? '_black' : ''}.webp?v=20261225`; }
+function faceSrc(key) { return `img/${key}${faceSkin === 'black' ? '_black' : ''}.webp?v=20261228`; }
 function needleSrc() { return faceSkin === 'black' ? 'img/needle_black.webp' : 'img/needle.webp'; }
 const DIAL_START_DEG = 150;
 const DIAL_SWEEP_DEG = 240;
@@ -918,10 +919,14 @@ async function runBle() {
     await pollLoop(my);
     if (my !== session) return;
     setState('reconnecting');
-    if (!(await reconnectLoop(my))) {
+    const screenOffTimer = setTimeout(() => { if (my === session) releaseWakeLock(); }, NO_SIGNAL_SCREEN_OFF_MS);
+    const reconnected = await reconnectLoop(my);
+    clearTimeout(screenOffTimer);
+    if (!reconnected) {
       if (my === session) failConnection(['connectionLost']);
       return;
     }
+    acquireWakeLock();
   }
 }
 
