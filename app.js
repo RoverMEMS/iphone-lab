@@ -26,7 +26,7 @@ const MAX_FRAME_SIZE = 64;
 // 0x7Dに答えないECUは、一度も取れないまま連続でこの回数失敗したら諦めて0x80だけで続ける
 const GIVE_UP_7D_AFTER = 2;
 // Android版 build.gradle.kts の versionName と同じ。接続画面の一番下に出す
-const APP_VERSION = '0.9.4-lab';
+const APP_VERSION = '0.9.5-lab';
 // ラボ版: 0xFB（ステップモーター位置）をこの回数に1回読む。答えないECUは3回続けて失敗したらその接続中は読まない
 const IAC_FB_EVERY = 20;
 const GIVE_UP_IAC_FB_AFTER = 3;
