@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#4a2a86">
 <title>ローバーミニ MEMS診断（ラボ版）</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261228lab15">
+<link rel="stylesheet" href="style.css?v=20261231lab16">
 </head>
 <body>
 
@@ -54,6 +54,8 @@
     <p class="note" id="supportNote"></p>
     <p class="note" data-i18n="demoNote"></p>
     <p class="note version" id="versionNote"></p>
+    <!-- ラボ版: ミニ(ECU)につながず、スマホのGPSの車速だけを見る（Android版ラボ SpeedCheckActivity.kt と同じ） -->
+    <div class="buttons" style="margin-top:16px"><button class="primary" id="btnSpeedCheck">車速だけ見る（接続なし）</button></div>
     <!-- ラボ版だけの設定（Android版ラボ LabSettingsSlot.kt と同じ項目） -->
     <div class="lab-card" id="labSettings">
       <h2>ラボ版の設定</h2>
@@ -147,6 +149,14 @@
     <h2 class="dev-h">変化の履歴（新しい順・最大20件）</h2>
     <div id="devEvents"></div>
     <button class="primary wide" data-back data-i18n="back"></button>
+  </section>
+
+  <!-- ラボ版: 車速だけ見る（接続なし） -->
+  <section class="view speed-check" id="viewSpeed" hidden>
+    <button class="speed-back" data-back>← 戻る</button>
+    <div class="speed-value" id="speedValue">--</div>
+    <div class="speed-unit">km/h</div>
+    <p class="speed-note" id="speedNote"></p>
   </section>
 
   <!-- 部品テスト -->
@@ -331,6 +341,6 @@
   </div>
 </dialog>
 
-<script src="app.js?v=20261228lab15"></script>
+<script src="app.js?v=20261231lab16"></script>
 </body>
 </html>

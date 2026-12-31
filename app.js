@@ -1176,6 +1176,7 @@ let gpsPos = null; // 今の位置 { lat, lon }
 let recordPosition = store('recordPosition') === '1';
 function currentSpeed() { return state === 'demo' ? demoSpeedKmh : gpsSpeedKmh; }
 function gpsWanted() {
+  if (screen === 'speed') return document.visibilityState === 'visible'; // 車速だけ見る画面（接続なし）
   // 車速は位置の記録のオン/オフに関係なく取る
   return (!!logger.cur || (state !== 'demo' && isLive())) && document.visibilityState === 'visible';
 }
@@ -1205,6 +1206,7 @@ function startGpsWatch() {
     gpsRetries = 0;
     if (gpsTrip) gpsTrip.gotFix = true;
     if ($('gpsDialog').open) $('gpsDialog').close();
+    if (screen === 'speed') logSpeedOnly(pos.coords);
     if (first) { first = false; gpsLog(`GPS受信 誤差${Math.round(pos.coords.accuracy)}m 速度${v == null ? 'なし' : 'あり'}`); }
     render();
   }, (err) => {
@@ -1412,6 +1414,23 @@ function logSample(d) {
     recordPosition && gpsPos ? gpsPos.lat.toFixed(6) : '', recordPosition && gpsPos ? gpsPos.lon.toFixed(6) : '',
   ].join(','));
 }
+// 車速だけ見る画面（接続なし）の記録。列はふだんのログと同じで、ECUの列は空欄。走った場所は残さない。
+// 最後に位置の誤差(m)の列を足す。GPSが届くたびに1行（約1秒ごと）
+function logSpeedOnly(coords) {
+  const now = new Date();
+  if (!logger.cur) {
+    logger.cur = { id: now.getTime(), name: logFileName(now), created: now.getTime(), updated: now.getTime(), size: 0 };
+    logger.buf = [LOG_HEADER + ',gpsAccuracy'];
+    log(`ログ記録開始（車速だけ） ${logger.cur.name}`, false);
+  }
+  logger.lastSampleAt = Date.now();
+  const names = LOG_HEADER.split(',');
+  const row = names.map(() => '');
+  row[0] = formatClock(now, true);
+  row[names.indexOf('gpsSpeed')] = gpsSpeedKmh == null ? '' : gpsSpeedKmh.toFixed(1);
+  row.push(coords.accuracy == null ? '' : coords.accuracy.toFixed(0));
+  logger.buf.push(row.join(','));
+}
 function flushLog() {
   const cur = logger.cur;
   if (!cur || !logger.buf.length) return logger.writing;
@@ -1447,7 +1466,7 @@ setInterval(() => {
 }, LOG_FLUSH_INTERVAL_MS);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flushLog();
-  else if (['connected', 'connecting', 'reconnecting', 'demo'].includes(state)) acquireWakeLock();
+  else if (screen === 'speed' || ['connected', 'connecting', 'reconnecting', 'demo'].includes(state)) acquireWakeLock();
 });
 window.addEventListener('pagehide', () => { flushLog(); });
 
@@ -1563,13 +1582,34 @@ function updateStateTexts() {
   $('versionNote').textContent = t('version', APP_VERSION);
 }
 
+// ---------- 車速だけ見る（接続なし。別の車での確認用） ----------
+function openSpeedCheck() {
+  if (isLive()) return;
+  if (logger.cur) stopLogging(); // 直前のECUのログと混ぜない
+  gpsDenied = false;
+  gpsTrip = null;
+  acquireWakeLock();
+  showScreen('speed');
+}
+function renderSpeedCheck() {
+  $('speedValue').textContent = gpsSpeedKmh == null ? '--' : String(Math.round(gpsSpeedKmh));
+  $('speedNote').textContent = gpsSpeedKmh != null ? ''
+    : (!navigator.geolocation || gpsDenied) ? '位置情報の許可が必要です' : 'GPSを探しています';
+}
+
 function showScreen(name, pushBack = true) {
+  if (screen === 'speed' && name !== 'speed') { // 車速だけの画面を閉じる。記録もここで終える
+    screen = name;
+    stopLogging();
+    releaseWakeLock();
+    pushBack = false;
+  }
   if (pushBack && screen !== name) backStack.push(screen);
   if (name === 'ignition' && screen !== name) ignForget(); // 開くたびに最初から（Android版ラボと同じ）
   screen = name;
   const sections = {
     connect: 'viewConnect', live: 'viewLive', actuator: 'viewActuator', logs: 'viewLogs', logchart: 'viewLogChart', about: 'viewAbout',
-    learning: 'viewLearning', ignition: 'viewIgnition', developer: 'viewDeveloper',
+    learning: 'viewLearning', ignition: 'viewIgnition', developer: 'viewDeveloper', speed: 'viewSpeed',
   };
   const analog = name === 'live' && mode === 'analog';
   const hud = analog && hudOn;
@@ -1578,6 +1618,7 @@ function showScreen(name, pushBack = true) {
   $('viewHud').hidden = !hud;
   document.body.classList.toggle('mode-analog', analog && !hud);
   document.body.classList.toggle('mode-hud', hud);
+  document.body.classList.toggle('mode-speed', name === 'speed');
   $('viewAnalog').classList.toggle('mirror', analogMirror);
   $('btnMirror').classList.toggle('active', analogMirror);
   $('viewHud').classList.toggle('mirror', hudMirror);
@@ -2042,6 +2083,7 @@ function render() {
   if (screen === 'learning') { renderLearning(d); return; }
   if (screen === 'ignition') { renderIgnition(d); return; }
   if (screen === 'developer') { renderDeveloper(); return; }
+  if (screen === 'speed') { renderSpeedCheck(); return; }
   if (screen !== 'live') return;
 
   if (mode === 'analog' && hudOn) {
@@ -2380,6 +2422,7 @@ function wireUi() {
   $('btnDemo').addEventListener('click', startDemo);
   $('btnOpenLogs').addEventListener('click', () => showScreen('logs'));
   $('btnOpenAbout').addEventListener('click', () => showScreen('about'));
+  $('btnSpeedCheck').addEventListener('click', openSpeedCheck);
   for (const a of document.querySelectorAll('[data-contact]')) a.addEventListener('click', openContactForm);
   $('btnStop').addEventListener('click', () => { log('切断ボタン'); stopAll(); });
   $('btnLang').addEventListener('click', toggleLanguage);

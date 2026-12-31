@@ -347,3 +347,19 @@ body.mode-hud main { padding: 0; }
 /* ---------- このアプリについて ---------- */
 .about { display: flex; flex-direction: column; gap: 12px; max-width: 520px; padding-top: 24px; }
 .link-button { display: block; text-align: center; text-decoration: none; font-weight: 600; border-radius: 10px; padding: 14px 16px; color: var(--accent); border: 1px solid var(--accent); }
+
+/* ---------- ラボ版: 車速だけ見る（接続なし） ---------- */
+body.mode-speed .bar, body.mode-speed .diag { display: none; }
+body.mode-speed { background: #000; }
+body.mode-speed main { padding: 0; }
+.view.speed-check {
+  position: relative; max-width: none; margin: 0; padding: 0; height: 100dvh; background: #000; color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.speed-back {
+  position: absolute; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
+  background: transparent; color: #fff; font-size: 20px;
+}
+.speed-value { font-size: min(48vw, 55vh); line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.speed-unit { font-size: 32px; }
+.speed-note { font-size: 20px; min-height: 1.5em; margin: 12px 0 0; }
